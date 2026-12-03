@@ -1,6 +1,34 @@
-# 磁性鞋垫 MuJoCo 插件：集成与接口说明
+# G1 双脚磁性鞋垫 · MuJoCo 正向仿真插件
 
-**本版更新集中在路径 B。** 下表对应原有的三个 MuJoCo 入口。原安装方法、传感器接口与采样参数继续适用。
+这个仓库提供可嵌入 G1 控制循环的 C++ 插件。控制器调用 `mj_step`，通过 MuJoCo 传感器接口读取每只脚的六维力与力矩、接触压力，以及 112 颗三轴 Hall 芯片的读数。
+
+## 从 Git 检出并验证
+
+下面的命令从空工作目录开始，在 Linux x86-64、Python 3.12 和 NVIDIA GPU 上编译 **B 路径的 5 mm / 615 维配置**。需要 GitHub 仓库读取权限，主机需能通过 `nvidia-smi` 看到目标卡。其他 GPU 的架构选择、依赖路径和调优参数见[目标 GPU 构建指南](deploy/mujoco_insole/path_b_gpu/README.md)。
+
+```bash
+git clone --branch v0.2.1 https://github.com/wwwxxx0501/g1-insole-forward-fem.git
+cd g1-insole-forward-fem
+sudo apt-get install make g++ libeigen3-dev python3.12-venv libgl1 libglfw3
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install --require-hashes -r deploy/mujoco_insole/path_b_gpu/requirements-linux-x86_64-py312.lock
+export CUDA_VISIBLE_DEVICES=0
+make assets
+make build-b VARIANT=5-615
+make check-b VARIANT=5-615
+```
+
+`make check-b` 运行 21 个双脚闭环物理步，先与同配置的力、压力及膜位移参考比较，再用独立 CPU 磁积分复算每个 Hall 分量。两项通过时返回 0。结果目录打印在终端，包含运行参数、构建信息、每步诊断和两帧 Hall 数据。依赖已安装的团队可用 `PYTHON=/path/to/python` 指定解释器，用 `ASSETS=/path/to/assets` 指定已有的校验资产目录。
+
+| 接入任务 | 入口 |
+|---|---|
+| 将插件挂到自己的脚部刚体，核对坐标系、单位、传感器名和反馈方向 | [机器人接入与接口](机器人接入与接口.md) |
+| 在原 G1 行走策略中运行 A、B 或 C，选择 B 的支撑配置 | [G1 双脚行走](G1双脚行走.md) |
+| 构建原三路径共享库 | 按下文第 3 节安装依赖，执行 `make build-plugin` |
+| 核对四种 B 配置的磁学和力学回归记录 | [RTX 3060 验证数据](deploy/mujoco_insole/path_b_gpu/reference/hall-on) |
+
+## 三条 MuJoCo 路径
 
 | 原路径 | 谁把支撑力施加给机器人 | Hall 从哪里来 |
 |---|---|---|
@@ -12,7 +40,7 @@
 
 | 项目 | 值 |
 |---|---|
-| 交付物 | 源码包（不含预编译动态库、宿主模型与策略权重） |
+| 构建产物 | 在目标机编译的 MuJoCo 共享库 `libinsole.so` |
 | 目标平台 | Linux x86-64 |
 | MuJoCo | 4.0.1（编译与加载必须同一版本） |
 | 磁膜 | 单层 X 向，厚 0.4 mm，**Br = 0.3624 T**，空间周期 **λ = 5.6891 mm** |
@@ -162,7 +190,7 @@ python deploy/mujoco_insole/build.py
 ### 4.1 执行
 
 ```bash
-cd G1_Hall_MuJoCo_source
+# 从仓库根目录执行
 P="$PWD/deploy/mujoco_insole"
 python "$P/prepare.py" --config "$P/settings.json" --output run/press
 python "$P/demo.py" run/press/press.xml --output run/press/hall.npz
@@ -479,7 +507,7 @@ d.userdata[off:off + 3 * S] = traction_MPa.reshape(-1)   # (S, 3)，PCB 系；S 
 ## 11. 文件清单
 
 ```
-G1_Hall_MuJoCo_source/
+g1-insole-forward-fem/
 ├── README.md                        本文件
 ├── 机器人接入与接口.md               挂载、传感器与排错的操作版
 ├── G1双脚行走.md                     G1 1.5 s 步态示例
