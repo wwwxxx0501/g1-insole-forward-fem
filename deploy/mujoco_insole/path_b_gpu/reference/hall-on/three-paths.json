@@ -1,0 +1,61 @@
+{
+  "original-observer": {
+    "mode": "observer",
+    "steps": 41,
+    "rate_Hz": 50,
+    "sample_time_s": [
+      0.0,
+      0.02,
+      0.04
+    ],
+    "Hall_peak_abs_uT": 189.98157186167091,
+    "min_J": 0.8267554763010311,
+    "support_failures": [
+      0.0,
+      0.0
+    ],
+    "observation_failures": [
+      0.0,
+      0.0
+    ]
+  },
+  "original-proxy": {
+    "mode": "proxy",
+    "steps": 41,
+    "rate_Hz": 50,
+    "sample_time_s": [
+      0.0,
+      0.02,
+      0.04
+    ],
+    "Hall_peak_abs_uT": 182.11829581745172,
+    "min_J": 0.8350887273336635,
+    "support_failures": [
+      0.0,
+      0.0
+    ],
+    "observation_failures": [
+      0.0,
+      0.0
+    ]
+  },
+  "walk-coupled-25": {
+    "mode": "coupled",
+    "steps": 42,
+    "rate_Hz": 25,
+    "sample_time_s": [
+      0.0,
+      0.04
+    ],
+    "Hall_peak_abs_uT": 56.61656521652091,
+    "min_J": 0.22117282907006577,
+    "support_failures": [
+      0.0,
+      0.0
+    ],
+    "observation_failures": [
+      0.0,
+      0.0
+    ]
+  }
+}

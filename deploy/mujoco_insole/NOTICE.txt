@@ -1,0 +1,3 @@
+The insole geometry, default mesh and mesh.py originate from the user-supplied 鞋垫Taichi_IPC_FEM_可运行包.zip. The constitutive laws and mean-J grouping match magnetic_skin.constitutive and magnetic_skin.mechanics. The magnetic law follows magnetic_skin.tet_magnetics.
+The prebuilt example includes the Unitree G1 from google-deepmind/mujoco_menagerie, unitree_g1/g1.xml (git blob 904684c4ffbed8008e9d00bec2831de9bc8a01b4) and assets. See g1/LICENSE. The insole scene is a modified MJCF.
+The C++ plugin uses Eigen 3 headers. Eigen source and license notices are available at https://gitlab.com/libeigen/eigen and in the release's EIGEN-COPYRIGHT.txt. MuJoCo is provided by the user's runtime, https://github.com/google-deepmind/mujoco.

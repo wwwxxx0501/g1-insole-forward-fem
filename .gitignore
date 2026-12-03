@@ -1,7 +1,12 @@
-/build/
-/assets/
-/runs/
-/.venv/
 __pycache__/
 *.pyc
 .DS_Store
+/.venv/
+/data-local/
+/policy/
+/external/
+/run/
+/runs/
+/deploy/mujoco_insole/build/
+/deploy/mujoco_insole/g1/
+/deploy/mujoco_insole/*.so
