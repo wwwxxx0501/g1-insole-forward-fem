@@ -1,0 +1,26 @@
+{
+  "steps": 21,
+  "time_s": 0.021,
+  "sensor_dims": {
+    "hall": 336,
+    "gap": 11085,
+    "pressure": 11085,
+    "wrench": 6,
+    "diagnostics": 6,
+    "displacement": 234378
+  },
+  "native_ncon_min": 0,
+  "native_ncon_max": 0,
+  "max_hall_uT": 0.0,
+  "max_force_N": 731.0279088389857,
+  "min_J": 0.626542345477745,
+  "support_failures": [
+    0.0,
+    0.0
+  ],
+  "hall_failures": [
+    0.0,
+    0.0
+  ],
+  "finite": true
+}

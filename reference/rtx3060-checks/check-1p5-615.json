@@ -1,0 +1,38 @@
+{
+  "variant": "1p5-615",
+  "maxima_and_limits": {
+    "Fz_N": [
+      0.0,
+      0.01
+    ],
+    "support_residual_N": [
+      8.453349984449687e-06,
+      1e-05
+    ],
+    "force_N": [
+      0.0,
+      0.01
+    ],
+    "moment_Nm": [
+      0.0,
+      0.001
+    ],
+    "pressure_MPa": [
+      0.0,
+      0.0001
+    ],
+    "film_mm": [
+      5.381691945956711e-10,
+      0.001
+    ],
+    "film_residual_N": [
+      6.9077008879707695e-06,
+      1e-05
+    ],
+    "hall_placeholder_uT": [
+      0.0,
+      0
+    ]
+  },
+  "failed": []
+}

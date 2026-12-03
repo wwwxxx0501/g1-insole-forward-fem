@@ -1,0 +1,13 @@
+{
+  "constitutive": "log_neo_hookean",
+  "silicone_mm": 7, "silicone_E_MPa": 0.1601, "poisson": 0.49,
+  "layers": [
+    {"axis": "x", "thickness_mm": 0.4, "period_mm": 5.6891, "Br_T": 0.3624, "phase_deg": 0, "E_MPa": 0.330}
+  ],
+  "mesh": {"silicone_edge_mm": 1.5, "film_edge_mm": 1.5, "discretization": "generating_tets", "solver": "full", "linear_solver": "auto", "basis_spacing_mm": 20},
+  "contact": {"model": "fem", "proxy_file": null, "fem_solver": "grid_nonlinear", "fem_timestep_s": 0.001, "normal_N_mm3": 10, "tangent_N_mm3": 2, "mu": 0.3, "effective_normal_N_mm3": 0.143598, "damping_ratio": 0.1, "damping_N_s_mm3": null, "feedback": false, "mechanics_Hz": 0, "residual_N": 0.00001, "max_iterations": 90},
+  "magnetic_order": 2, "phase_origin_xy_mm": [0, 0],
+  "hall": {"layout": "pcb", "sensitive_z_mm": 0.5, "rate_Hz": 10, "sequential": false,
+           "noise_std_uT": [0, 0, 0], "seed": 123, "output": "delta", "background_world_uT": [0, 0, 0],
+           "gain_xyz": [1, 1, 1], "bias_uT": [0, 0, 0], "resolution_uT": 0, "saturation_uT": 0}
+}

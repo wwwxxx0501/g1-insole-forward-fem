@@ -1,0 +1,56 @@
+[
+  {
+    "path": "deploy/robots/g1_29dof/config/policy/mimic/dance_102/exported/policy.onnx",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "c6008eb697c371b1f5f5c21cb1e70ba0401ec907",
+    "size": 990556,
+    "url": "https://api.github.com/repos/unitreerobotics/unitree_rl_lab/git/blobs/c6008eb697c371b1f5f5c21cb1e70ba0401ec907",
+    "commit": "4960b84732b0c2ec593dccbfe963fda1bcd7b1e3"
+  },
+  {
+    "path": "deploy/robots/g1_29dof/config/policy/mimic/dance_102/params/G1_Take_102.bvh_60hz.csv",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "19abc36faefd54ae2ab10f6ec675b1edb6588c8a",
+    "size": 595169,
+    "url": "https://api.github.com/repos/unitreerobotics/unitree_rl_lab/git/blobs/19abc36faefd54ae2ab10f6ec675b1edb6588c8a",
+    "commit": "4960b84732b0c2ec593dccbfe963fda1bcd7b1e3"
+  },
+  {
+    "path": "deploy/robots/g1_29dof/config/policy/mimic/dance_102/params/deploy.yaml",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "94db9921b6272af2630ab92cbc5f3b70cd04e9e2",
+    "size": 2756,
+    "url": "https://api.github.com/repos/unitreerobotics/unitree_rl_lab/git/blobs/94db9921b6272af2630ab92cbc5f3b70cd04e9e2",
+    "commit": "4960b84732b0c2ec593dccbfe963fda1bcd7b1e3"
+  },
+  {
+    "path": "deploy/robots/g1_29dof/config/policy/mimic/gangnam_style/exported/policy.onnx",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "6cb0d310fec684aea24d3e0a100fea90cb166409",
+    "size": 990556,
+    "url": "https://api.github.com/repos/unitreerobotics/unitree_rl_lab/git/blobs/6cb0d310fec684aea24d3e0a100fea90cb166409",
+    "commit": "4960b84732b0c2ec593dccbfe963fda1bcd7b1e3"
+  },
+  {
+    "path": "deploy/robots/g1_29dof/config/policy/mimic/gangnam_style/params/G1_gangnam_style_V01.bvh_60hz.csv",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "d7a67b417b916723dfd1608274ac0ad2f40b8bea",
+    "size": 660624,
+    "url": "https://api.github.com/repos/unitreerobotics/unitree_rl_lab/git/blobs/d7a67b417b916723dfd1608274ac0ad2f40b8bea",
+    "commit": "4960b84732b0c2ec593dccbfe963fda1bcd7b1e3"
+  },
+  {
+    "path": "deploy/robots/g1_29dof/config/policy/mimic/gangnam_style/params/deploy.yaml",
+    "mode": "100644",
+    "type": "blob",
+    "sha": "94db9921b6272af2630ab92cbc5f3b70cd04e9e2",
+    "size": 2756,
+    "url": "https://api.github.com/repos/unitreerobotics/unitree_rl_lab/git/blobs/94db9921b6272af2630ab92cbc5f3b70cd04e9e2",
+    "commit": "4960b84732b0c2ec593dccbfe963fda1bcd7b1e3"
+  }
+]

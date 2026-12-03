@@ -1,0 +1,7 @@
+-r requirements.txt
+nvidia-cuda-runtime-cu12==12.6.77
+nvidia-cuda-nvrtc-cu12==12.6.77
+nvidia-cuda-nvcc-cu12==12.6.85
+nvidia-cuda-cccl-cu12==12.6.77
+nvidia-cublas-cu12==12.6.4.1
+nvidia-cudss-cu12==0.8.0.10
