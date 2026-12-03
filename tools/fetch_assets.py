@@ -2,8 +2,8 @@
 import argparse
 import hashlib
 import json
-import shutil
-import subprocess
+from concurrent.futures import ThreadPoolExecutor
+import time
 import tempfile
 from pathlib import Path
 from urllib.request import urlopen
@@ -22,18 +22,26 @@ WALK_FILES = {
 
 def fetch(url, path, digest=None, git_blob=False):
     path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists() and digest is not None:
-        data = path.read_bytes()
-    else:
-        with urlopen(url, timeout=90) as response:
-            data = response.read()
-    result = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest() if git_blob else hashlib.sha256(data).hexdigest()
-    if digest and result != digest:
-        raise SystemExit(f"Content mismatch for {path}")
-    if not path.exists():
-        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
-            f.write(data)
-        Path(f.name).replace(path)
+    def verify(data):
+        result = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest() if git_blob else hashlib.sha256(data).hexdigest()
+        if digest and result != digest:
+            raise ValueError(f"Content mismatch for {path}")
+    if path.exists():
+        verify(path.read_bytes())
+        return
+    for attempt in range(3):
+        try:
+            with urlopen(url, timeout=60) as response:
+                data = response.read()
+            verify(data)
+            break
+        except (OSError, ValueError):
+            if attempt == 2:
+                raise
+            time.sleep(1 + attempt)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        f.write(data)
+    Path(f.name).replace(path)
 
 
 def main():
@@ -44,16 +52,13 @@ def main():
     assets = args.assets.resolve()
     assets.mkdir(parents=True, exist_ok=True)
     model = assets / "unitree_g1"
-    if not model.exists():
-        with tempfile.TemporaryDirectory(dir=assets) as tmp:
-            repo = Path(tmp) / "model"
-            subprocess.run(["git", "init", "-q", str(repo)], check=True)
-            git = ["git", "-C", str(repo)]
-            subprocess.run(git + ["sparse-checkout", "set", "unitree_g1"], check=True)
-            subprocess.run(git + ["remote", "add", "origin", "https://github.com/google-deepmind/mujoco_menagerie.git"], check=True)
-            subprocess.run(git + ["fetch", "--filter=blob:none", "--depth=1", "origin", MENAGERIE], check=True)
-            subprocess.run(git + ["checkout", "-q", "--detach", "FETCH_HEAD"], check=True)
-            shutil.move(repo / "unitree_g1", model)
+    def fetch_model(row):
+        file = row["path"]
+        fetch(f"{RAW}/google-deepmind/mujoco_menagerie/{MENAGERIE}/unitree_g1/{file}", model / file, row["sha"], True)
+
+    manifest = json.loads(Path(__file__).with_name("g1_assets.json").read_text())
+    with ThreadPoolExecutor(max_workers=6) as workers:
+        list(workers.map(fetch_model, manifest))
     if hashlib.sha256((model / "g1.xml").read_bytes()).hexdigest() != "106adfe8ad759da081d4eaef3a34fc28d6c4c99f3c7f4a385decbac402a51489":
         raise SystemExit("Unexpected G1 model revision")
     for remote, sha in WALK_FILES.items():
