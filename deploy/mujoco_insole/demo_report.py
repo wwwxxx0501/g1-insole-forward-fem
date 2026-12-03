@@ -3,6 +3,8 @@
 import argparse
 import json
 from pathlib import Path
+from hall_export import require_demo_hall
+
 import numpy as np
 
 
@@ -26,6 +28,7 @@ def make(root):
     cert = gate["fixed_pose_Hall"]
     summary = []
     for m, label in zip(meta, ["mode1", "mode3"]):
+        require_demo_hall(root / label)
         with np.load(root / label / "walk.npz") as a:
             assert np.isfinite(a["hall_delta_uT"]).all()
             z = a["root_qpos"]

@@ -45,6 +45,8 @@ def check(run):
                         pressure_MPa=(float(abs(candidate["pressure_MPa"] - baseline["pressure_MPa"]).max()), .0001),
                         film_mm=(float(np.linalg.norm(candidate["film_mm"] - baseline["film_mm"], axis=-1).max()), .001),
                         film_residual_N=(float(abs(candidate["hall_diagnostics"][..., 0]).max()), 1e-5))
+        if "hall_absolute_uT" in candidate or json.loads((run / "settings.json").read_text())["hall"]["output"] != "delta":
+            raise ValueError("The 21-step mechanics reference check expects the default delta-mode fixture")
         hall = candidate["hall_delta_uT"]
         if hall.shape != (2, 2, 112, 3) or not np.isfinite(hall).all():
             raise ValueError("Invalid bilateral Hall frames")

@@ -7,7 +7,7 @@
 下面的命令从空工作目录开始，在 Linux x86-64、Python 3.12 和 NVIDIA GPU 上编译 **B 路径的 5 mm / 615 维配置**。需要 GitHub 仓库读取权限，主机需能通过 `nvidia-smi` 看到目标卡。其他 GPU 的架构选择、依赖路径和调优参数见[目标 GPU 构建指南](deploy/mujoco_insole/path_b_gpu/README.md)。
 
 ```bash
-git clone --branch v0.2.1 https://github.com/wwwxxx0501/g1-insole-forward-fem.git
+git clone --branch v0.2.2 https://github.com/wwwxxx0501/g1-insole-forward-fem.git
 cd g1-insole-forward-fem
 sudo apt-get install make g++ libeigen3-dev python3.12-venv libgl1 libglfw3
 python3.12 -m venv .venv
@@ -27,6 +27,8 @@ make check-b VARIANT=5-615
 | 在原 G1 行走策略中运行 A、B 或 C，选择 B 的支撑配置 | [G1 双脚行走](G1双脚行走.md) |
 | 构建原三路径共享库 | 按下文第 3 节安装依赖，执行 `make build-plugin` |
 | 核对四种 B 配置的磁学和力学回归记录 | [RTX 3060 验证数据](deploy/mujoco_insole/path_b_gpu/reference/hall-on) |
+
+**集成边界。** 行走记录按实际芯片数量导出，ΔB 与绝对场分字段保存。更换 G1 足部几何需要重新配准，双层膜需要匹配的体网格，随包代理绑定其标定用的 5 mm 配置。默认磁相位与芯片高度是仿真配置，逐通道实物误差仍待验证。[导出字段与旧数据兼容](G1双脚行走.md#自定义-hall-数量与下游数据契约) · [显存与磁学校核](deploy/mujoco_insole/path_b_gpu/README.md#平台与校准边界)
 
 ## 三条 MuJoCo 路径
 

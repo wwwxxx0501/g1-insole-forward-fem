@@ -12,6 +12,8 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import mujoco as mj
+from hall_export import require_demo_hall
+
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from demo_export import topology, shape_at
@@ -44,6 +46,7 @@ def nice_limit(value):
 def scales(root):
     p = h = 0.0
     for k in ["mode1", "mode3"]:
+        require_demo_hall(root / k)
         with np.load(root / k / "walk.npz") as a:
             p = max(p, 1000 * a["pressure_MPa"].max())
             h = max(h, float(abs(a["hall_delta_uT"]).max()))
@@ -301,6 +304,7 @@ def visual_scene(source, width, height):
 
 def render(root, name, limits, ffmpeg, ffprobe):
     folder = root / name
+    require_demo_hall(folder)
     info = json.loads((folder / "run.json").read_text())
     m = visual_scene(Path(info["scene"]), 1152, 1080)
     d = mj.MjData(m)
@@ -467,6 +471,7 @@ def compare(root):
         3, 2, sharex=True, sharey="row", figsize=(12, 7.1), layout="constrained"
     )
     for j, key in enumerate(names):
+        require_demo_hall(root / key)
         with np.load(root / key / "walk.npz") as v:
             series = [
                 v["support_vertical_N"],

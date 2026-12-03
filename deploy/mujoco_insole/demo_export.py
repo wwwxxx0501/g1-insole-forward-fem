@@ -8,6 +8,8 @@ from pathlib import Path
 import shutil
 
 import matplotlib.tri as mtri
+from hall_export import require_demo_hall
+
 import numpy as np
 from scipy.sparse import coo_matrix
 from scipy.spatial import cKDTree
@@ -107,6 +109,7 @@ def export(root, base):
         name = {"coupled": "mode3", "observer": "mode1"}[entry["mode"]]
         out = root / name
         out.mkdir(exist_ok=True)
+        require_demo_hall(src)
         with np.load(src / "walk.npz") as w:
             a = {k: w[k] for k in w.files}
         nodes, _, weights = topology(src / "coordinates.npz")

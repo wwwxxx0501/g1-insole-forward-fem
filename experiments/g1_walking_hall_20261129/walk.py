@@ -12,6 +12,9 @@ import numpy as np
 import onnxruntime as ort
 import yaml
 
+sys.path.append(str(Path(__file__).resolve().parents[2] / "deploy/mujoco_insole"))
+from hall_export import hall_channels
+
 
 def make_scene(plugin, host, run, mode, rate, solver, support_time, basis_spacing, zeta, support_only=False, native_friction=None, proxy_file=None, config_file=None, volume=None, audit=False):
     sys.path.insert(0, str(plugin))
@@ -143,8 +146,10 @@ def run(args):
     stride = round(1/(args.rate*args.dt))
     assert abs(stride*args.dt*args.rate-1)<1e-8
     foot_ids = [m.body(s+"_ankle_roll_link").id for s in ("left","right")]
+    hall_mode, hall_key, hall_ids = hall_channels(dest)
+    hall_count = len(hall_ids)
     fields = {k:[] for k in ("time_s","root_qpos","foot_xyz_m","native_vertical_N","support_vertical_N",
-                             "hall_delta_uT","pressure_MPa","wrench_PCB","diagnostics","hall_diagnostics","min_rest_gap_mm")}
+                             hall_key,"pressure_MPa","wrench_PCB","diagnostics","hall_diagnostics","min_rest_gap_mm")}
     steps = round(args.duration / args.dt)
     if args.record_replay:
         replay_qpos = np.empty((steps, m.nq))
@@ -260,9 +265,9 @@ def run(args):
                     if body in b: native[foot]+=vec[2]*(1 if b[1]==body else -1)
             fields["native_vertical_N"].append(native)
             if args.mode!="pilot":
-                for key,short in (("hall_delta_uT","hall"),("pressure_MPa","pressure"),("wrench_PCB","wrench"),("diagnostics","diagnostics")):
+                for key,short in ((hall_key,"hall"),("pressure_MPa","pressure"),("wrench_PCB","wrench"),("diagnostics","diagnostics")):
                     a=np.stack([d.sensor(f+"_"+short).data.copy() for f in feet])
-                    fields[key].append(a.reshape(2,112,3) if short=="hall" else a)
+                    fields[key].append(a.reshape(len(feet), hall_count, 3) if short=="hall" else a)
                 if args.mode in ("coupled","proxy"):
                     fields["hall_diagnostics"].append(np.stack([
                         d.sensor(f+"_halldiagnostics").data.copy() for f in feet]))
@@ -279,13 +284,13 @@ def run(args):
                   failed_foot_frames=step_diag[:,:,1].astype(int).tolist(),hall_failed_foot_frames=step_diag[:,:,3].astype(int).tolist(),
                   step_ms=ms.tolist(),step_ms_percentiles=dict(zip(["p50","p90","p99","max"],np.percentile(ms,[50,90,99,100]))))
         (dest/"stability.json").write_text(json.dumps(stab))
-    np.savez_compressed(dest/"walk.npz",**{k:np.asarray(v) for k,v in fields.items() if len(v)},area_mm2=areas)
+    np.savez_compressed(dest/"walk.npz",**{k:np.asarray(v) for k,v in fields.items() if len(v)},hall_output=hall_mode,hall_ids=np.asarray(hall_ids),area_mm2=areas)
     if args.record_replay:
         np.savez_compressed(dest / "replay.npz", time_s=np.arange(steps)*args.dt,
                             qpos=replay_qpos, qvel=replay_qvel, pcb_xyz_m=replay_pos,
                             pcb_rotation_world=replay_rot)
     runtime = time.perf_counter() - start
-    record = dict(mode=args.mode, duration_s=args.duration, timestep_s=args.dt,
+    record = dict(mode=args.mode, hall_output=hall_mode, hall_chips_per_foot=hall_count, duration_s=args.duration, timestep_s=args.dt,
                   support_only=args.support_only, hall_Hz=.01 if args.support_only else args.rate,
                   native_sliding_friction_override=args.native_friction,policy_Hz=1/deploy["step_dt"], sensor_Hz=args.rate,
                   commanded_speed_m_s=args.speed, native_solref_s=args.support_time,

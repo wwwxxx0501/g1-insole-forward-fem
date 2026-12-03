@@ -8,6 +8,8 @@ import json
 from pathlib import Path
 import subprocess
 
+from hall_export import require_demo_hall
+
 import numpy as np
 
 
@@ -28,6 +30,7 @@ def verify(folder, ffprobe):
         root = folder / mode
         info = read(root / "run.json")
         settings.append(read(root / "settings.json"))
+        require_demo_hall(root)
         with (
             np.load(root / "walk.npz") as w,
             np.load(root / "replay.npz") as ref,

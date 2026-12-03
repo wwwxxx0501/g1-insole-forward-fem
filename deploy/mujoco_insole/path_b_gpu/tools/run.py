@@ -46,6 +46,7 @@ def main():
     p.add_argument("--steps", type=int, default=21)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--assets", type=Path, default=ROOT / "assets")
+    p.add_argument("--config", type=Path, help="override the settings JSON for the selected mesh")
     p.add_argument("--motion", choices=MOTIONS)
     p.add_argument("--replay", type=Path)
     p.add_argument("--omp-threads", type=int, default=4)
@@ -71,7 +72,7 @@ def main():
         env["G1_MOTION_CASE"] = args.motion
     command = [sys.executable, "-u", str(ROOT / "runtime/walk_with_film.py"), "--base", str(build),
                "--policy-dir", str(assets / "policy"), "--mode", "coupled", "--dt", ".001", "--rate", "50",
-               "--zeta", ".1", "--duration", str(args.steps / 1000), "--config", str(data / "fixture.json"),
+               "--zeta", ".1", "--duration", str(args.steps / 1000), "--config", str((args.config or (data / "fixture.json")).resolve()),
                "--volume", str(data / "mesh.npz"), "--audit", "--stop-on-failure", "--record-replay", "--out", str(out)]
     if args.replay:
         command += ["--replay-motion", str(args.replay.resolve())]

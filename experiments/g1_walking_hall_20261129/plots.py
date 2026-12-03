@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import sys
 from pathlib import Path
 
 import matplotlib
@@ -11,6 +12,9 @@ import matplotlib.tri as mtri
 import numpy as np
 from matplotlib.collections import LineCollection
 from matplotlib.colors import LinearSegmentedColormap, Normalize, PowerNorm
+
+sys.path.append(str(Path(__file__).resolve().parents[2] / "deploy/mujoco_insole"))
+from hall_export import read_walk_hall
 
 plt.rcParams.update({"font.family": ["DejaVu Sans", "Noto Sans CJK JP"], "font.size": 10,
                      "axes.spines.top": False, "axes.spines.right": False, "figure.dpi": 150})
@@ -28,7 +32,8 @@ def complete_stances(force, t):
 
 def analyse(run, policy):
     with np.load(run / "walk.npz") as d:
-        t, root, hall, p, diag, native = [d[k] for k in ("time_s","root_qpos","hall_delta_uT",
+        hall, hall_mode, ids = read_walk_hall(d, run)
+        t, root, p, diag, native = [d[k] for k in ("time_s","root_qpos",
                                                           "pressure_MPa","diagnostics","native_vertical_N")]
         support = d["support_vertical_N"] if "support_vertical_N" in d.files else None
     with np.load(run / "coordinates.npz") as c:
@@ -39,12 +44,13 @@ def analyse(run, policy):
         faces = index[c["top_triangles"]]
     assert faces.min() >= 0
     cfg = json.loads((run / "settings.json").read_text())
-    ids = json.loads((run / "channel_ids.json").read_text())
+    symbol = "ΔB" if hall_mode == "delta" else "B"
+    field_label = "相对无载的磁场变化 (µT)" if hall_mode == "delta" else "绝对磁场读数 (µT)"
     coupled = cfg["contact"]["feedback"]
     pressure_force = p @ area
     load = (pressure_force if support is None else support) if coupled else native
     assert np.isfinite(hall).all() and np.isfinite(p).all() and diag[:,:,2].min()>0
-    assert np.all(p>=0) and np.all(np.max(abs(hall),axis=(0,2))>0)
+    assert np.all(p>=0)
     stances = [complete_stances(f,t) for f in load.T]
     if not all(len(seq)>=2 for seq in stances):
         raise ValueError(f"Insufficient complete steps: {stances}")
@@ -67,7 +73,7 @@ def analyse(run, policy):
                               peak_hall_signed_uT=hall[a+peak_idx[0],k,peak_idx[1],peak_idx[2]],
                               unloaded_frame_s=t[off],unloaded_pressure_max_kPa=1000*p[off,k].max(),
                               unloaded_abs_hall_max_uT=np.abs(hall[off,k]).max()))
-    results = dict(feedback=coupled,samples=len(t),sample_Hz=round(1/(t[1]-t[0])),stance_threshold_N=10,
+    results = dict(hall_output=hall_mode,feedback=coupled,samples=len(t),sample_Hz=round(1/(t[1]-t[0])),stance_threshold_N=10,
                    root_displacement_m=(root[-1,:3]-root[0,:3]).tolist(),root_z_range_m=[root[:,2].min(),root[:,2].max()],
                    min_volume_ratio=diag[:,:,2].min(),max_equilibrium_residual_N=diag[:,:,0].max(),
                    policy_sha256=hashlib.sha256(policy.read_bytes()).hexdigest(),selected=intervals,
@@ -121,12 +127,13 @@ def analyse(run, policy):
                             extent=[t[lo]-dt/2,t[hi]+dt/2,.5,len(ids)+.5],cmap=palette,norm=norm)
             for j in [a,b]:
                 panel.axvline(t[j],color="#222222",ls="--",lw=.9)
-            panel.set_ylabel(f"ΔB{'xyz'[axis]} · Hall 编号")
-            panel.set_yticks([1,28,56,84,112])
+            panel.set_ylabel(f"{symbol}{'xyz'[axis]} · Hall 编号")
+            ticks = np.linspace(0, len(ids)-1, min(5, len(ids)), dtype=int)
+            panel.set_yticks(ticks+1, labels=[ids[i] for i in ticks])
             if axis==0: panel.set_title(f"{sides[k]}   {t[a]:.2f}–{t[b]:.2f} s",fontweight="bold")
             if axis==2: panel.set_xlabel("仿真时间 (s)")
-    fig.suptitle("双脚 112 颗 Hall 三轴读数 · 虚线标出落地与离地阈值",fontsize=15,fontweight="bold")
-    fig.colorbar(im,ax=axes.ravel().tolist(),label="相对无载的磁场变化 (µT)",shrink=.78)
+    fig.suptitle(f"每脚 {len(ids)} 颗 Hall 三轴读数 · 虚线标出落地与离地阈值",fontsize=15,fontweight="bold")
+    fig.colorbar(im,ax=axes.ravel().tolist(),label=field_label,shrink=.78)
     fig.savefig(run/"hall.png");plt.close(fig)
 
     fig,axes=plt.subplots(1,2,figsize=(10,3.7),sharey=True,layout="constrained")
@@ -136,13 +143,13 @@ def analyse(run, policy):
         chip=ids.index(name)
         for axis,color in zip(range(3),["#127c80","#ba4c28","#6350a0"]):
             axes[k].plot(t[lo:hi+1],hall[lo:hi+1,k,chip,axis],lw=1.6,marker=".",ms=4,
-                         color=color,label=f"ΔB{'xyz'[axis]}")
+                         color=color,label=f"{symbol}{'xyz'[axis]}")
         axes[k].axvspan(t[a],t[b],color="#72828b",alpha=.09)
         axes[k].axhline(0,lw=.6,color="#8e98a4")
         axes[k].set_title(f"{sides[k]}  {name}")
         axes[k].set_xlabel("仿真时间 (s)")
         axes[k].grid(axis="y",alpha=.2)
-    axes[0].set_ylabel("相对无载的磁场变化 (µT)")
+    axes[0].set_ylabel(field_label)
     axes[0].legend(ncol=3,loc="upper left")
     fig.suptitle("单颗 Hall 的三轴波形 · 取该步响应幅值最大的芯片",fontsize=14,fontweight="bold")
     fig.savefig(run/"hall_trace.png");plt.close(fig)

@@ -185,12 +185,12 @@ done
 |---|---|
 | `per_step.csv` | 左右脚逐步 Fz、接触面积、支撑/膜场残差、单步耗时 |
 | `world_wrench.npy` | 世界坐标系六维力与力矩（N、N·m） |
-| `walk.npz` | `wrench_PCB`、`pressure_MPa`、`film_node`、`film_mm`、`hall_delta_uT`、`diagnostics`、`hall_diagnostics` 等，按 `time_s` 索引 |
+| `walk.npz` | `wrench_PCB`、`pressure_MPa`、`film_node`、`film_mm`、按模式保存的 Hall 数组、`diagnostics`、`hall_diagnostics` 等，按 `time_s` 索引 |
 | `audit.json` / `stability.json` | 完成步数、失败计数、最小 J、最大支撑力与膜位移 |
 | `run.json` / `build.json` / `provenance.json` | 推进时间、GPU 架构、编译选项、动态库位置、输入哈希 |
 | `replay.npz` | 每步积分前的姿态与速度，用于同运动对照 |
 
-`walk.npz` 中膜场形状为 `采样数 × 2 脚 × 膜节点数 × 3`；`hall_delta_uT` 形状为 `采样数 × 2 × 112 × 3`，单位为 µT。
+`walk.npz` 中膜场形状为 `采样数 × 2 脚 × 膜节点数 × 3`。Hall 数组形状为 `采样数 × 2 × H × 3`，单位为 µT；`hall_ids` 给出这 H 颗芯片的顺序。ΔB 与绝对场分别使用 `hall_delta_uT` 与 `hall_absolute_uT`。
 
 ---
 
@@ -264,3 +264,9 @@ g1-insole-forward-fem/
 - 上游资产固定提交：[G1 宿主模型](https://github.com/google-deepmind/mujoco_menagerie/tree/98a70c569c4c1b6da467a20012f766ee1f8dc521/unitree_g1) · [宇树策略](https://github.com/unitreerobotics/unitree_rl_lab/tree/4960b84732b0c2ec593dccbfe963fda1bcd7b1e3/deploy/robots/g1_29dof/config/policy)
 
 如引用本工作，请注明配置名（`1p5-full` / `1p5-615` / `5-full` / `5-615`）与是否启用磁学；不同配置的力与形变结果不可直接混用。
+
+## 平台与校准边界
+
+- **显存。** 外部测试报告当时显卡空闲约 2,638 MiB，`1p5-full` 在 20 ms 首次带载 Hall 采样遇到 cuDSS 分配失败，串行重试仍失败。项目复核在 12,288 MiB 的共享 RTX 3060 上，启动前空闲 6,252 MiB，完成相同配置的 21 个物理步并通过力学回归。这是两个观测点。最低空闲显存尚未测定，显存占用也受接触状态、其他进程及 cuDSS 版本影响。复现时记录 `nvidia-smi --query-gpu=name,memory.total,memory.free --format=csv`、构建清单和具体失败步。
+- **实物校准。** 在 1.5 mm / 615 的 20 ms 带载帧固定膜位移，仅将发布相位及敏感点高度从 0° / 0.5 mm 改为候选的 69.72° / 0 mm，双脚 Hall 最大绝对分量从 30.34 降至 20.15 µT，逐分量最大变化为 27.92 µT。该对照测量参数敏感性。发布默认值和候选参数均需用相同装配、同步载荷、基线与留出测点单独评估，尚无发布配置逐通道实物误差 ≤2% 的结论。
+- **布局回归。** 在本目录执行 `python tools/check_channel_export.py --assets /path/to/assets`，需要已编译 `5-615`。该测试运行两个行走入口，校验每脚 8 颗芯片的顺序、两种场模式、已知三轴偏置和默认无背景场条件下的 ΔB 对照。默认 112 芯片回归仍使用根目录的 `make check-b`。
