@@ -1,0 +1,96 @@
+<mujoco model="fr3">
+  <compiler angle="radian" meshdir="assets"/>
+
+  <asset>
+    <mesh name="0_link0" content_type="model/stl" file="0_link0.stl"/>
+    <mesh name="1_link1" content_type="model/stl" file="1_link1.stl"/>
+    <mesh name="2_link2" content_type="model/stl" file="2_link2.stl"/>
+    <mesh name="3_link3" content_type="model/stl" file="3_link3.stl"/>
+    <mesh name="4_link4" content_type="model/stl" file="4_link4.stl"/>
+    <mesh name="5_link5" content_type="model/stl" file="5_link5.stl"/>
+    <mesh name="6_link6" content_type="model/stl" file="6_link6.stl"/>
+    <mesh name="7_link7" content_type="model/stl" file="7_link7.stl"/>
+    <mesh name="8_hand" content_type="model/stl" file="8_hand.stl"/>
+  </asset>
+
+  <worldbody>
+    <body name="base">
+      <body name="fr3_link0">
+        <inertial pos="-0.0172 0.0004 0.0745" quat="0.661377 -0.250161 -0.250161 0.661377" mass="2.3966" diaginertia="0.0115 0.0107656 0.00673444"/>
+        <geom name="fr3_link0_collision" pos="2.22045e-16 2.22261e-18 -4.16334e-16" quat="1 0 0 0" type="mesh" mesh="0_link0"/>
+        <body name="fr3_link0_accelerometer_top" pos="-0.017402 -0.007872 0.04715" quat="-3.67321e-06 1 0 0"/>
+        <body name="fr3_link0_accelerometer_bottom" pos="-0.019739 0.0015506 0.05075" quat="0.707105 0 0 -0.707108"/>
+        <body name="fr3_link1" pos="0 0 0.333">
+          <inertial pos="4.128e-07 -0.0181251 -0.0386036" quat="0.998098 -0.0605364 0.00380489 0.0110109" mass="2.92747" diaginertia="0.0239286 0.0227246 0.00610634"/>
+          <joint name="fr3_joint1" range="-2.9007 2.9007" actuatorfrcrange="-87 87" damping="0.003" frictionloss="0.2"/>
+          <geom name="fr3_link1_collision" quat="1 0 0 0" type="mesh" mesh="1_link1"/>
+          <body name="fr3_link1_accelerometer_top" pos="0.017402 -0.093352 -0.00787" quat="-2.59734e-06 2.59735e-06 -0.707108 0.707105"/>
+          <body name="fr3_link1_accelerometer_bottom" pos="0.01974 -0.08975 0.00155" quat="0.499998 -0.5 0.5 0.500002"/>
+          <body name="fr3_link2" quat="0.707107 -0.707107 0 0">
+            <inertial pos="0.00318289 -0.0743222 0.00881461" quat="0.5026 0.584436 -0.465998 0.434365" mass="2.93554" diaginertia="0.0629567 0.0411924 0.0246371"/>
+            <joint name="fr3_joint2" range="-1.8361 1.8361" actuatorfrcrange="-87 87" damping="0.003" frictionloss="0.2"/>
+            <geom name="fr3_link2_collision" quat="1 0 0 0" type="mesh" mesh="2_link2"/>
+            <body name="fr3_link2_accelerometer_top" pos="0.017403 -0.11715 0.00787" quat="-2.59734e-06 -2.59735e-06 0.707108 0.707105"/>
+            <body name="fr3_link2_accelerometer_bottom" pos="0.019737 -0.11875 -0.00155" quat="0.499998 0.5 -0.5 0.500002"/>
+            <body name="fr3_link3" pos="0 -0.316 0" quat="0.707107 0.707107 0 0">
+              <inertial pos="0.0407016 -0.00482006 -0.0289731" quat="0.921025 -0.244161 0.155272 0.260745" mass="2.2449" diaginertia="0.0267409 0.0189869 0.0171587"/>
+              <joint name="fr3_joint3" range="-2.9007 2.9007" actuatorfrcrange="-87 87" damping="0.003" frictionloss="0.2"/>
+              <geom name="fr3_link3_collision" pos="-3.81639e-16 -2.39392e-16 3.40006e-16" quat="1 0 0 0" type="mesh" mesh="3_link3"/>
+              <body name="fr3_link3_accelerometer_top" pos="0.065099 0.077352 -0.00787" quat="0.707105 -0.707108 0 0"/>
+              <body name="fr3_link3_accelerometer_bottom" pos="0.062769 0.073756 0.00155" quat="0.499998 0.5 0.5 -0.500002"/>
+              <body name="fr3_link4" pos="0.0825 0 0" quat="0.707107 0.707107 0 0">
+                <inertial pos="-0.0459101 0.0630493 -0.00851879" quat="0.438018 0.803311 0.00937812 0.403414" mass="2.6156" diaginertia="0.05139 0.0372717 0.0160047"/>
+                <joint name="fr3_joint4" range="-3.077 -0.1169" actuatorfrcrange="-87 87" damping="0.003" frictionloss="0.2"/>
+                <geom name="fr3_link4_collision" pos="2.28983e-16 -2.22045e-16 -1.52656e-16" quat="1 0 0 0" type="mesh" mesh="4_link4"/>
+                <body name="fr3_link4_accelerometer_top" pos="-0.0651 0.046252 -0.00787" quat="-2.59734e-06 2.59735e-06 0.707108 -0.707105"/>
+                <body name="fr3_link4_accelerometer_bottom" pos="-0.062775 0.049753 0.00155" quat="0.499998 -0.5 0.5 0.500002"/>
+                <body name="fr3_link5" pos="-0.0825 0.384 0" quat="0.707107 -0.707107 0 0">
+                  <inertial pos="-0.00160396 0.0292536 -0.0972966" quat="0.919031 0.125604 0.0751531 -0.366003" mass="2.32712" diaginertia="0.0579335 0.0449144 0.0130634"/>
+                  <joint name="fr3_joint5" range="-2.8763 2.8763" actuatorfrcrange="-12 12" damping="0.003" frictionloss="0.2"/>
+                  <geom name="fr3_link5_collision" type="mesh" mesh="5_link5"/>
+                  <body name="fr3_link5_accelerometer_top" pos="-0.017363 0.085872 -0.00795" quat="0.707105 -0.707108 0 0"/>
+                  <body name="fr3_link5_accelerometer_bottom" pos="-0.019742 0.082275 0.00146" quat="0.499998 0.5 0.5 -0.500002"/>
+                  <body name="fr3_link6" quat="0.707107 0.707107 0 0">
+                    <inertial pos="0.0597131 -0.0410295 -0.0101693" quat="0.621301 0.552665 0.510011 0.220081" mass="1.81704" diaginertia="0.0175039 0.0161123 0.00193529"/>
+                    <joint name="fr3_joint6" range="0.4398 4.6216" actuatorfrcrange="-12 12" damping="0.003" frictionloss="0.2"/>
+                    <geom name="fr3_link6_collision" pos="-4.71845e-16 -6.93889e-17 -5.11743e-17" quat="1 0 0 0" type="mesh" mesh="6_link6"/>
+                    <body name="fr3_link7" pos="0.088 0 0" quat="0.707107 0.707107 0 0">
+                      <inertial pos="0.00452258 0.00862619 -0.0161633" quat="0.727579 0.0978683 -0.24906 0.63168" mass="0.627143" diaginertia="0.000223836 0.000223642 5.64132e-07"/>
+                      <joint name="fr3_joint7" range="-3.0508 3.0508" actuatorfrcrange="-12 12" damping="0.003" frictionloss="0.2"/>
+                      <geom name="fr3_link7_collision" pos="-5.55112e-17 -5.20417e-17 -4.44089e-16" quat="1 0 0 0" type="mesh" mesh="7_link7"/>
+                      <body name="fr3_link8" pos="0 0 0.107">
+                        <body name="fr3_hand" quat="0.92388 0 0 -0.382683">
+                          <inertial pos="-3.76e-05 0.0119128 0.020726" quat="0.702181 0.711999 0 0" mass="0.6544" diaginertia="0.00186 0.00174028 0.000299722"/>
+                          <geom name="fr3_hand_collision" quat="1 0 0 0" type="mesh" mesh="8_hand"/>
+                          <body name="fr3_hand_tcp" pos="0 0 0.1034"/>
+                          <body name="fr3_leftfinger" pos="0 0 0.0584">
+                            <inertial pos="0 0.015285 0.0219675" quat="0.705067 -0.0536699 0.0536699 0.705067" mass="0.0291" diaginertia="8.69232e-06 8.49e-06 1.60768e-06"/>
+                            <joint name="fr3_finger_joint1" type="slide" range="0 0.04" actuatorfrcrange="-100 100" damping="0.3" axis="0 1 0"/>
+                            <geom size="0.011 0.0075 0.01" pos="0 0.0185 0.011" type="box"/>
+                            <geom size="0.011 0.0044 0.0019" pos="0 0.0068 0.0022" type="box"/>
+                            <geom size="0.00875 0.0035 0.01175" pos="0 0.0159 0.02835" quat="0.965926 0.258819 0 0" type="box"/>
+                          </body>
+                          <body name="fr3_rightfinger" pos="0 0 0.0584" quat="0 0 0 1">
+                            <inertial pos="0 0.015285 0.0219675" quat="0.705067 -0.0536699 0.0536699 0.705067" mass="0.0291" diaginertia="8.69232e-06 8.49e-06 1.60768e-06"/>
+                            <joint name="fr3_finger_joint2" type="slide" range="0 0.04" actuatorfrcrange="-100 100" damping="0.3" axis="0 1 0"/>
+                            <geom size="0.011 0.0075 0.01" pos="0 0.0185 0.011" type="box"/>
+                            <geom size="0.011 0.0044 0.0019" pos="0 0.0068 0.0022" type="box"/>
+                            <geom size="0.00875 0.0035 0.01175" pos="0 0.0159 0.02835" quat="0 0 -0.258819 0.965926" type="box"/>
+                          </body>
+                        </body>
+                      </body>
+                    </body>
+                  </body>
+                </body>
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+
+  <equality>
+    <joint joint1="fr3_finger_joint2" joint2="fr3_finger_joint1"/>
+  </equality>
+</mujoco>

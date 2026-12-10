@@ -1,0 +1,51 @@
+<mujoco model="free_block_v11"><compiler meshdir="assets" angle="radian" fusestatic="false" /><option timestep=".001" gravity="0 0 -9.81" integrator="implicitfast" /><asset><mesh name="adapter_v11" file="adapter.stl" scale=".001 .001 .001" />
+  </asset><worldbody><body name="fr3_leftfinger" pos="0 0 0.0584">
+                            <inertial pos="0 0.015285 0.0219675" quat="0.705067 -0.0536699 0.0536699 0.705067" mass="0.0291" diaginertia="8.69232e-06 8.49e-06 1.60768e-06" />
+                            <joint name="fr3_finger_joint1" type="slide" range="0 0.04" actuatorfrcrange="-100 100" damping="0.3" axis="0 1 0" />
+                            <geom size="0.011 0.0075 0.01" pos="0 0.0185 0.011" type="box" />
+                            <geom size="0.011 0.0044 0.0019" pos="0 0.0068 0.0022" type="box" />
+                            <geom size="0.00875 0.0035 0.01175" pos="0 0.0159 0.02835" quat="0.965926 0.258819 0 0" type="box" />
+                            <body name="left_datum" pos="0 .0094 0.0450023623" quat="0 0 .7071067811865475 -.7071067811865475">
+                              <geom type="mesh" mesh="adapter_v11" name="left_adapter" pos="0 0 .006" quat="0 1 0 0" rgba=".4 .42 .45 1" contype="0" conaffinity="0" mass="0" />
+                              <geom type="box" name="left_pcb" pos="0 .0065 .0068" size=".017 .0155 .0008" rgba=".03 .4 .1 1" contype="0" conaffinity="0" mass="0" />
+                              <geom type="box" name="left_silicone" pos="0 .003 .0111" size=".01 .01 .0035" rgba=".6 .75 .85 .35" contype="0" conaffinity="0" mass="0" />
+                              <geom type="box" name="left_film" pos="0 .003 .0148" size=".01 .01 .0002" rgba=".6 .1 .14 1" contype="0" conaffinity="0" mass="0" />
+                              <site name="left_face" pos="0 .003 .015" size=".0002" />
+                              <site name="left_hall_0" pos="-0.006 -0.003 .0081" size=".00025" />
+                              <site name="left_hall_1" pos="0 -0.003 .0081" size=".00025" />
+                              <site name="left_hall_2" pos="0.006 -0.003 .0081" size=".00025" />
+                              <site name="left_hall_3" pos="-0.006 0.003 .0081" size=".00025" />
+                              <site name="left_hall_4" pos="0 0.003 .0081" size=".00025" />
+                              <site name="left_hall_5" pos="0.006 0.003 .0081" size=".00025" />
+                              <site name="left_hall_6" pos="-0.006 0.009 .0081" size=".00025" />
+                              <site name="left_hall_7" pos="0 0.009 .0081" size=".00025" />
+                              <site name="left_hall_8" pos="0.006 0.009 .0081" size=".00025" />
+                            <inertial mass="0.014114755870998986" pos="-2.4200214258536e-10 0.0047415756914279 0.0058722902449169" fullinertia="1.213096616396e-06 1.4308208686846e-06 2.1028009368743e-06 1.6277524990295e-14 -1.6301194511384e-14 -5.499304848531e-09" /></body>
+                          </body>
+                          <body name="fr3_rightfinger" pos="0 0 0.0584" quat="0 0 0 1">
+                            <inertial pos="0 0.015285 0.0219675" quat="0.705067 -0.0536699 0.0536699 0.705067" mass="0.0291" diaginertia="8.69232e-06 8.49e-06 1.60768e-06" />
+                            <joint name="fr3_finger_joint2" type="slide" range="0 0.04" actuatorfrcrange="-100 100" damping="0.3" axis="0 1 0" />
+                            <geom size="0.011 0.0075 0.01" pos="0 0.0185 0.011" type="box" />
+                            <geom size="0.011 0.0044 0.0019" pos="0 0.0068 0.0022" type="box" />
+                            <geom size="0.00875 0.0035 0.01175" pos="0 0.0159 0.02835" quat="0 0 -0.258819 0.965926" type="box" />
+                            <body name="right_datum" pos="0 .0094 0.0450023623" quat="0 0 .7071067811865475 -.7071067811865475">
+                              <geom type="mesh" mesh="adapter_v11" name="right_adapter" pos="0 0 .006" quat="0 1 0 0" rgba=".4 .42 .45 1" contype="0" conaffinity="0" mass="0" />
+                              <geom type="box" name="right_pcb" pos="0 .0065 .0068" size=".017 .0155 .0008" rgba=".03 .4 .1 1" contype="0" conaffinity="0" mass="0" />
+                              <geom type="box" name="right_silicone" pos="0 .003 .0111" size=".01 .01 .0035" rgba=".6 .75 .85 .35" contype="0" conaffinity="0" mass="0" />
+                              <geom type="box" name="right_film" pos="0 .003 .0148" size=".01 .01 .0002" rgba=".6 .1 .14 1" contype="0" conaffinity="0" mass="0" />
+                              <site name="right_face" pos="0 .003 .015" size=".0002" />
+                              <site name="right_hall_0" pos="-0.006 -0.003 .0081" size=".00025" />
+                              <site name="right_hall_1" pos="0 -0.003 .0081" size=".00025" />
+                              <site name="right_hall_2" pos="0.006 -0.003 .0081" size=".00025" />
+                              <site name="right_hall_3" pos="-0.006 0.003 .0081" size=".00025" />
+                              <site name="right_hall_4" pos="0 0.003 .0081" size=".00025" />
+                              <site name="right_hall_5" pos="0.006 0.003 .0081" size=".00025" />
+                              <site name="right_hall_6" pos="-0.006 0.009 .0081" size=".00025" />
+                              <site name="right_hall_7" pos="0 0.009 .0081" size=".00025" />
+                              <site name="right_hall_8" pos="0.006 0.009 .0081" size=".00025" />
+                            <inertial mass="0.014114755870998986" pos="-2.4200214258536e-10 0.0047415756914279 0.0058722902449169" fullinertia="1.213096616396e-06 1.4308208686846e-06 2.1028009368743e-06 1.6277524990295e-14 -1.6301194511384e-14 -5.499304848531e-09" /></body>
+                          </body>
+                        <body name="test_block"><freejoint name="free_object" /><geom name="object_native" type="box" size=".006 .0025 .010" mass="0.5" contype="1" conaffinity="1" /></body></worldbody><equality>
+    <joint name="finger_mimic" joint1="fr3_finger_joint2" joint2="fr3_finger_joint1" polycoef="0 1 0 0 0" />
+  </equality>
+<actuator><position name="jaw1" joint="fr3_finger_joint1" kp="20000" kv="40" ctrlrange="0 .04" forcerange="-100 100" /><position name="jaw2" joint="fr3_finger_joint2" kp="20000" kv="40" ctrlrange="0 .04" forcerange="-100 100" /></actuator></mujoco>

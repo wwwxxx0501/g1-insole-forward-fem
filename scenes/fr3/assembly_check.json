@@ -1,0 +1,58 @@
+{
+ "mujoco": "4.0.1",
+ "film_masks": {
+  "left": [
+   0,
+   0
+  ],
+  "right": [
+   0,
+   0
+  ]
+ },
+ "compiled_equalities": 1,
+ "removed_stock_colliders": [
+  "fr3_leftfinger",
+  "fr3_rightfinger"
+ ],
+ "retained_finger_boxes_per_side": 3,
+ "arm_joint_count": 9,
+ "nominal_mount_plane_y_mm": 9.4,
+ "axial_bore_z_mm": 45.00236234551261,
+ "fit_support_vertices": 9,
+ "fit_radius_mm": 3.455260575313616,
+ "axial_source": "official finger mesh fitted bore vertices",
+ "mass": "supplier hand inertia retained; geometric check only",
+ "rows": [
+  {
+   "q_per_jaw_mm": 40,
+   "face_gap_mm": 68.79999999999987,
+   "normal_dot": -0.999999999999998,
+   "face_center_offset_mm": 1.3329179921125023e-13
+  },
+  {
+   "q_per_jaw_mm": 30,
+   "face_gap_mm": 48.79999999999991,
+   "normal_dot": -0.999999999999998,
+   "face_center_offset_mm": 9.862021202144894e-14
+  },
+  {
+   "q_per_jaw_mm": 20,
+   "face_gap_mm": 28.79999999999995,
+   "normal_dot": -0.999999999999998,
+   "face_center_offset_mm": 5.908255262090379e-14
+  },
+  {
+   "q_per_jaw_mm": 10,
+   "face_gap_mm": 8.799999999999988,
+   "normal_dot": -0.999999999999998,
+   "face_center_offset_mm": 1.829701590736007e-14
+  },
+  {
+   "q_per_jaw_mm": 5.6,
+   "face_gap_mm": 0.0,
+   "normal_dot": -0.999999999999998,
+   "face_center_offset_mm": 0.0
+  }
+ ]
+}
