@@ -1,0 +1,8 @@
+{
+  "scope": "FR3 v11 independent nominal assembly",
+  "pitch_mm": 5.6891,
+  "Br_eff_T": 0.3624,
+  "phase_deg": 0.0,
+  "chip_height_mm": 0.5,
+  "physical_verification": "Wave E/F"
+}

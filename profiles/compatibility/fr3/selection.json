@@ -1,0 +1,28 @@
+{
+  "online": "h1.4_z4f1",
+  "backup": "h1_z4f1",
+  "offline_high_precision": "band_full_h0.5_z8f2",
+  "calculation_comparator": "0.375 mm",
+  "eliminated": [
+    "h2_z4f1"
+  ],
+  "online_wall_avg_ms_max": 25,
+  "engineering_gates": {
+    "regular": {
+      "Fn_pct": 8,
+      "group_Hall_pct": 7,
+      "strong_Hall_pct": 10
+    },
+    "rounded_box_r05": {
+      "Fn_pct": 10,
+      "group_Hall_pct": 10,
+      "strong_Hall_pct": 15,
+      "diagnostic_edge_band_mm": 1
+    }
+  },
+  "noise": {
+    "force_N": 0.05,
+    "Hall_uT": 2
+  },
+  "offline_high_precision_Hall_pct": 3.5
+}

@@ -1,0 +1,64 @@
+{
+  "model": "fundamental_vector",
+  "period_mm": 10.11,
+  "angle_deg": 88.34,
+  "chip_z_mm": -0.25,
+  "transport": "R",
+  "source": [
+    0.2945249429466052,
+    -0.2868097951025453,
+    -0.1745576925197365,
+    0.0765272464116264,
+    -0.01170871956171706,
+    -0.5735152093933732
+  ],
+  "source_frame": "mesh x=u, y=-v, +z away from PCB; source coefficients are (sin,cos) for wave, normal, transverse; origin [0,0] mm",
+  "source_units": "T",
+  "harmonics": [
+    1
+  ],
+  "global_mix": [
+    [
+      1,
+      0,
+      0
+    ],
+    [
+      0,
+      1,
+      0
+    ],
+    [
+      0,
+      0,
+      1
+    ]
+  ],
+  "chip_gain_phase_enabled": false,
+  "overall_enabled": false,
+  "deployment_sites": 222,
+  "validation": {
+    "training_sites": 214,
+    "heldout_physical_group_pct": 28.36,
+    "native_sites_in_archive": 20,
+    "local_template_sites_in_archive": 202
+  },
+  "reported_axes_from_package": [
+    [
+      0,
+      -1,
+      0
+    ],
+    [
+      1,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      1
+    ]
+  ],
+  "axis_convention": "Wave C physics.tochip: reported X=-package Y, Y=package X, Z=package Z; fixed wiring definition"
+}

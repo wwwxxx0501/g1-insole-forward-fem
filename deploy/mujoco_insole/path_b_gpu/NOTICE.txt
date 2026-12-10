@@ -1,5 +1,0 @@
-The insole geometry and mechanical modeling originate from the project's user-supplied insole FEM package.
-The four insole plugins use Eigen headers and the MuJoCo and NVIDIA libraries installed on the target machine.
-The separate model and policy downloader fetches fixed upstream revisions from Google DeepMind's MuJoCo Menagerie
-and Unitree's unitree_rl_lab and unitree_mujoco repositories. See the license files supplied with the downloads.
-The hosted source distribution does not include the robot assets, external policies, Eigen headers, or CUDA libraries.

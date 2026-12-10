@@ -1,0 +1,14 @@
+{
+  "profile": "h1.4_z4f1",
+  "coefficient": 0.8776537998941935,
+  "apply_to": [
+    "bulk_Young_modulus",
+    "film_Young_modulus"
+  ],
+  "poisson_ratio": 0.49,
+  "viscosity": "nominal",
+  "scope": "FR3 mesh numerical compensation only; freeze separately from Wave C physical calibration",
+  "default_enabled": false,
+  "fit": "least squares, 15 capsule normal-compression forces in N, no intercept; secant sensitivity from two full equilibrium runs; tangential force and Hall withheld",
+  "reference": "band_full_h0.375_z8f2"
+}

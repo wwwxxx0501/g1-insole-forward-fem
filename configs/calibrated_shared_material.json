@@ -1,0 +1,8 @@
+{
+  "law": "F-bar Neo-Hookean",
+  "c2_MPa": 0.0,
+  "bulk_E_MPa": 0.15618,
+  "bulk_nu": 0.46989,
+  "film_E_MPa": 0.3165,
+  "film_nu": 0.46845
+}
