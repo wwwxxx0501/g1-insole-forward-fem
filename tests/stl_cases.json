@@ -1,0 +1,51 @@
+{
+  "schema": "tactile-stl-conformance/1",
+  "dh_mm": 0.005,
+  "max_N": 1e-06,
+  "subdiv": 7,
+  "fp32": 0,
+  "depths_mm": [
+    0.1,
+    0.3,
+    0.5
+  ],
+  "cases": [
+    {
+      "id": "C1",
+      "shape": "box",
+      "asset": "tests/assets/stl/box12.stl",
+      "triangles": 12,
+      "cpu": true
+    },
+    {
+      "id": "C2",
+      "shape": "cylinder",
+      "asset": "tests/assets/stl/cylinder256.stl",
+      "triangles": 1024,
+      "cpu": true
+    },
+    {
+      "id": "C3",
+      "shape": "sphere",
+      "asset": "tests/assets/stl/ico4.stl",
+      "triangles": 5120,
+      "cpu": true
+    },
+    {
+      "id": "C4",
+      "shape": "box",
+      "asset": "tests/assets/stl/dense196k.stl",
+      "triangles": 196608,
+      "cpu": false
+    },
+    {
+      "id": "C5",
+      "shape": "box",
+      "asset": "tests/assets/stl/renamed_user_part.stl",
+      "from": "C1",
+      "example": true,
+      "cpu": true,
+      "triangles": 12
+    }
+  ]
+}
