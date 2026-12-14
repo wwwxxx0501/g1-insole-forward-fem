@@ -1,0 +1,73 @@
+{
+  "name": "058_golf_ball",
+  "source_kind": "official_YCB_google_16k",
+  "raw_YCB_scan": true,
+  "source_url": "https://ycb-benchmarks.s3.amazonaws.com/data/google/058_golf_ball_google_16k.tgz",
+  "mesh_file": "original.stl",
+  "mesh_scale": 0.001,
+  "mass_kg": 0.046,
+  "mass_scope": "published nominal YCB assigned mass, not a new weighing",
+  "nominal_source": "https://publications.ri.cmu.edu/storage/publications/pub_files/2015/8/ycb_journal_v26.pdf",
+  "volume_mm3": 40280.0659119095,
+  "inertial_pos_m": [
+    1.0641299383430724e-05,
+    2.0203536271782287e-05,
+    -1.696954315304744e-05
+  ],
+  "fullinertia_kg_m2": [
+    8.309120843052007e-06,
+    8.315173655345548e-06,
+    8.338394785462129e-06,
+    -8.046948482791616e-10,
+    1.0916600197710563e-09,
+    -1.9952502823913983e-09
+  ],
+  "grasp_center_mm": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "grip_half_mm": [
+    21.339499857276678,
+    21.360500250011683,
+    21.18749963119626
+  ],
+  "global_bbox_extent_mm": [
+    42.678999714553356,
+    42.721000500023365,
+    42.37499926239252
+  ],
+  "grip_width_scope": "original vertex bounds in selected 20.2mm pad x/z footprint",
+  "grip_width_mm": 42.721000500023365,
+  "width_within_62mm": true,
+  "initial_clamp_N": 3,
+  "faces": 16384,
+  "watertight": true,
+  "repair_removed_patch_diameter_mm": [],
+  "hausdorff_certificate": {
+    "forward": {
+      "passed": false,
+      "reason": "unresolved certificate",
+      "depth": 7,
+      "remaining": 7677
+    },
+    "reverse": {
+      "passed": true,
+      "continuum_upper_mm": 0.14999951430440248,
+      "depth": 5
+    }
+  },
+  "reduced_and_repair_gate_passed": false,
+  "face_budget_passed": false,
+  "coacd_parts": [
+    "coll_00.stl"
+  ],
+  "preparation_note": "If reduction certificate fails, original repaired surface retained; face-budget gate honestly UNPASSED",
+  "script_sha256": "777ccbba89c6b6933aa6d998f44dd5288ee0ce21d187f940a9421bb35e9f3d8b",
+  "input_sha256": "2ac70ee360238397a88f2397f17d2019a379a66be141f851fdf349370b304d14",
+  "sha256": {
+    "original.stl": "6d22a36f95c966146e20e41ab99a85b7d28582308735aba3973ba46e3087cdac",
+    "repaired_original.stl": "6d22a36f95c966146e20e41ab99a85b7d28582308735aba3973ba46e3087cdac",
+    "coll_00.stl": "9d391da4d2e9a42d652391aca35cd559e109a8ca3fb2f5e4f882e86075d9d5dd"
+  }
+}

@@ -116,11 +116,21 @@ __global__ void tile_readout(tactile::LocalHall bin,const float3* pos,const floa
    total=add3(total,add3(dipole_field(r,m[j]),mul3(-1.f,dipole_field(r0,m0[j]))));
   }
   for(int n=16;n;n/=2){total.x+=__shfl_down_sync(~0u,total.x,n);total.y+=__shfl_down_sync(~0u,total.y,n);total.z+=__shfl_down_sync(~0u,total.z,n);}
-  if(!(t&31)){atomicAdd(&out[chip].x,1.e-6f*total.x);atomicAdd(&out[chip].y,1.e-6f*total.y);atomicAdd(&out[chip].z,1.e-6f*total.z);}
+  if(!(t&31) && bin.partials)bin.partials[h]=mul3(1.e-6f,total);
+  else if(!(t&31)){atomicAdd(&out[chip].x,1.e-6f*total.x);atomicAdd(&out[chip].y,1.e-6f*total.y);atomicAdd(&out[chip].z,1.e-6f*total.z);}
  }
 }
+__global__ void gather_hall_tiles(tactile::LocalHall bin,int n,float3* out){
+ int chip=blockIdx.x*blockDim.x+threadIdx.x;
+ if(chip>=n)return;
+ float3 sum=bin.baseline_T[chip];
+ for(int j=bin.chip_offsets[chip];j<bin.chip_offsets[chip+1];++j)
+  sum=add3(sum,bin.partials[bin.chip_entries[j]]);
+ out[chip]=sum;
+}
 extern "C" cudaError_t local_readout(tactile::LocalHall bin,FilmDipoleView a,const float3* sensors,int n,float3* out,cudaStream_t s){
- auto rc=cudaMemcpyAsync(out,bin.baseline_T,n*sizeof(float3),cudaMemcpyDeviceToDevice,s);if(rc!=cudaSuccess)return rc;
+ if(!bin.partials){auto rc=cudaMemcpyAsync(out,bin.baseline_T,n*sizeof(float3),cudaMemcpyDeviceToDevice,s);if(rc!=cudaSuccess)return rc;}
  tile_readout<<<bin.tiles,128,0,s>>>(bin,a.centers_mm,a.moments_uT_mm3,sensors,out);
+ if(bin.partials)gather_hall_tiles<<<(n+127)/128,128,0,s>>>(bin,n,out);
  return cudaGetLastError();
 }

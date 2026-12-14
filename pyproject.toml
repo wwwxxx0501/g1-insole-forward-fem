@@ -12,3 +12,7 @@ dependencies = {file = ["requirements.txt"]}
 [tool.setuptools]
 py-modules = []
 
+
+[tool.pytest.ini_options]
+# Archived runs include source-rewriting experiment scripts and test snapshots.
+addopts = "--ignore=runs"

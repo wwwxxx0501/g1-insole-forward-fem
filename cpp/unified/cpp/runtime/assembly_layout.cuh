@@ -31,7 +31,10 @@ struct Layout {
  // Each face owns a copy of the original quadrature seed and a resolved flag.
  float *force32{},*hessian32{};double* fan_seed_cache{};const double* fan_base{};int fan_nrule{};double fan_edge_band{};bool graph_lag32{};bool fan_float{},feature_float{};float* face_nodal32{};
  int *ccd_face_safe{},*ccd_tet_safe{};bool interval_ccd_roots{};
+ bool prism_fbar{}; // Experimental G1 only. Keep six-tet storage and sparsity.
+ bool mesh_exact_ipc{},mesh_pure_ipc{},mesh_pure_lag{},mesh_pure_vf_curvature{};
  unsigned long long* ccd_counts{}; // optional per-step device audit
+ double experimental_fbar_stab_alpha{};
 };
 
 inline double equilibrium_l2_squared(int free_nodes,double stop_N,bool online){

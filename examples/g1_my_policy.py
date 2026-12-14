@@ -2,7 +2,7 @@
 import argparse,sys
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
-sys.path[:0]=[str(ROOT/'apps'),str(ROOT/'adapters/python')]
+sys.path[:0]=[str(ROOT/'apps'),str(ROOT/'adapters/python'),str(ROOT/'apps/verification')]
 def main():
  p=argparse.ArgumentParser(description=__doc__);p.add_argument('--steps',type=int,default=2)
  p.add_argument('--policy',type=Path);p.add_argument('--mesh',type=Path)

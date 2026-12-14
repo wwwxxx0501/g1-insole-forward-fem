@@ -3,9 +3,11 @@ import argparse,datetime,hashlib,json,os,shutil,subprocess,tarfile,time
 from pathlib import Path
 from zoneinfo import ZoneInfo
 R=Path(__file__).resolve().parents[1]
-p=argparse.ArgumentParser();p.add_argument('--dry-run',action='store_true');a=p.parse_args()
-stage=R.parent/'tactile_delivery_check_20261210/package_final/tactile_sim'
-archive=R/'deliverables/tactile_sim_final_delivery_20261210.tar.gz'
+p=argparse.ArgumentParser();p.add_argument('--dry-run',action='store_true');p.add_argument('--release-version',choices=['final','v2'],default='final');a=p.parse_args()
+version2=a.release_version=='v2'
+stage=R.parent/('tactile_delivery_check_20261210/package_v2/tactile_sim' if version2 else 'tactile_delivery_check_20261210/package_final/tactile_sim')
+archive=R/('deliverables/tactile_sim_delivery_v2_20261210.tar.gz' if version2 else 'deliverables/tactile_sim_final_delivery_20261210.tar.gz')
+receipt_dir=R/('runs/V2/D' if version2 else 'runs/S7');receipt_dir.mkdir(parents=True,exist_ok=True)
 head=subprocess.check_output(['git','rev-parse','HEAD'],cwd=R,text=True).strip()
 dirty=subprocess.check_output(['git','status','--porcelain'],cwd=R,text=True).strip()
 plan=dict(source_commit=head,source=str(R),staging=str(stage),archive=str(archive),copy=['git tracked source','toolchain','all current runs (including negative trials)','assets/ycb/raw','videos copied from runs/final_videos'],excludes=['.git','build','cache','deliverables recursion','archive itself'],wall_clock=str(datetime.datetime.now(ZoneInfo('Asia/Shanghai'))))
@@ -43,7 +45,7 @@ def digest(path):
 files=sorted(p for p in stage.rglob('*') if p.is_file() and p!=stage/'SHA256SUMS' and 'deliverables' not in p.relative_to(stage).parts)
 sums=stage/'SHA256SUMS'
 sums.write_text(''.join(digest(file)+'  '+str(file.relative_to(stage))+'\n' for file in files))
-with (R/'runs/S7/final_internal_sha_check.log').open('w') as out:
+with (receipt_dir/'final_internal_sha_check.log').open('w') as out:
  subprocess.run(['sha256sum','-c','SHA256SUMS'],cwd=stage,stdout=out,stderr=subprocess.STDOUT,check=True,timeout=300)
 archive.parent.mkdir(parents=True,exist_ok=True)
 partial=archive.with_suffix('.partial')
@@ -52,8 +54,8 @@ env=dict(os.environ,GZIP='-1')
 subprocess.run(['tar','-czf',str(partial),'-C',str(stage.parent),stage.name],env=env,check=True,timeout=900)
 partial.replace(archive);hash_tar=digest(archive)
 archive.with_name(archive.name+'.sha256').write_text(hash_tar+'  '+archive.name+'\n')
-receipt=dict(**plan,archive_sha256=hash_tar,archive_bytes=archive.stat().st_size,internal_sha_files=len(files),internal_sha_check='PASS',wall_s=time.monotonic()-started,finished=str(datetime.datetime.now(ZoneInfo('Asia/Shanghai'))),scope='server-only independent staged hash check; no Mac sync, no Docker/second physical-machine claim')
-(R/'runs/S7/final_receipt.json').write_text(json.dumps(receipt,indent=2))
+receipt=dict(**plan,packager_sha256=digest(Path(__file__)),internal_manifest_sha256=digest(sums),archive_sha256=hash_tar,archive_bytes=archive.stat().st_size,internal_sha_files=len(files),internal_sha_check='PASS',wall_s=time.monotonic()-started,finished=str(datetime.datetime.now(ZoneInfo('Asia/Shanghai'))),scope='server-only independent staged hash check; no Mac sync, no Docker/second physical-machine claim')
+(receipt_dir/'final_receipt.json').write_text(json.dumps(receipt,indent=2))
 archive.with_name(archive.name+'.receipt.json').write_text(json.dumps(receipt,indent=2))
 with progress.open('a') as f:f.write('\nDELIVERY_COMPLETE '+str(archive)+' SHA256 '+hash_tar+' source '+head+'\n')
 print(json.dumps(receipt,indent=2),flush=True)

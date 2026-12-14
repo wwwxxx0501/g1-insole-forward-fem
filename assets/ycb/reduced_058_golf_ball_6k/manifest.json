@@ -1,0 +1,73 @@
+{
+  "name": "058_golf_ball",
+  "source_kind": "Hausdorff_certified_decimated_official_YCB_scan",
+  "raw_YCB_scan": false,
+  "source_url": "https://ycb-benchmarks.s3.amazonaws.com/data/google/058_golf_ball_google_16k.tgz",
+  "mesh_file": "original.stl",
+  "mesh_scale": 0.001,
+  "mass_kg": 0.046,
+  "mass_scope": "published nominal YCB assigned mass, not a new weighing",
+  "nominal_source": "https://publications.ri.cmu.edu/storage/publications/pub_files/2015/8/ycb_journal_v26.pdf",
+  "volume_mm3": 40274.02768617726,
+  "inertial_pos_m": [
+    1.0590514865189027e-05,
+    2.026080058984192e-05,
+    -1.740790586252189e-05
+  ],
+  "fullinertia_kg_m2": [
+    8.308226955057489e-06,
+    8.314303955737404e-06,
+    8.337641119331996e-06,
+    -8.720914167473167e-10,
+    1.0909744785352796e-09,
+    -1.970387734135567e-09
+  ],
+  "grasp_center_mm": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "grip_half_mm": [
+    21.339499857276678,
+    21.360500250011683,
+    21.18749963119626
+  ],
+  "global_bbox_extent_mm": [
+    42.678999714553356,
+    42.721000500023365,
+    42.37499926239252
+  ],
+  "grip_width_scope": "original vertex bounds in selected 20.2mm pad x/z footprint",
+  "grip_width_mm": 42.721000500023365,
+  "width_within_62mm": true,
+  "initial_clamp_N": 3,
+  "faces": 6000,
+  "watertight": true,
+  "repair_removed_patch_diameter_mm": [],
+  "hausdorff_certificate": {
+    "forward": {
+      "passed": true,
+      "continuum_upper_mm": 0.1499970070988336,
+      "depth": 3
+    },
+    "reverse": {
+      "passed": true,
+      "continuum_upper_mm": 0.1499967954427232,
+      "depth": 4
+    }
+  },
+  "reduced_and_repair_gate_passed": true,
+  "face_budget_passed": true,
+  "coacd_parts": [
+    "coll_00.stl"
+  ],
+  "preparation_note": "If reduction certificate fails, original repaired surface retained; face-budget gate honestly UNPASSED",
+  "script_sha256": "09dc5f5737bac119d907fe3e897814fd4ca06b14a03a7d3f898736cca1412d82",
+  "input_sha256": "2ac70ee360238397a88f2397f17d2019a379a66be141f851fdf349370b304d14",
+  "sha256": {
+    "original.stl": "e7c39279f9d258a4f7183d9d422407734ea60ee1cf19aa8f615dc94eca093638",
+    "coll_00.stl": "9d391da4d2e9a42d652391aca35cd559e109a8ca3fb2f5e4f882e86075d9d5dd"
+  },
+  "official_scan_derived": true,
+  "coacd_scope": "explicit old original-scan environment proxy; tactile uses certified decimated surface"
+}

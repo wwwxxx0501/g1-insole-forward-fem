@@ -1,0 +1,82 @@
+{
+  "name": "006_mustard_bottle",
+  "source_kind": "official_YCB_google_16k",
+  "raw_YCB_scan": true,
+  "source_url": "https://ycb-benchmarks.s3.amazonaws.com/data/google/006_mustard_bottle_google_16k.tgz",
+  "mesh_file": "original.stl",
+  "mesh_scale": 0.001,
+  "mass_kg": 0.603,
+  "mass_scope": "published nominal YCB assigned mass, not a new weighing",
+  "nominal_source": "https://publications.ri.cmu.edu/storage/publications/pub_files/2015/8/ycb_journal_v26.pdf",
+  "volume_mm3": 612039.158295571,
+  "inertial_pos_m": [
+    0.00028466871686095587,
+    0.0003891240597188483,
+    -0.01745523221732562
+  ],
+  "fullinertia_kg_m2": [
+    0.0014655662745235469,
+    0.001612936053729519,
+    0.00042300999212817027,
+    7.584859921874873e-05,
+    -4.974190627016494e-06,
+    -7.048894109857196e-06
+  ],
+  "grasp_center_mm": [
+    0.0,
+    0.6095008850097656,
+    0.0
+  ],
+  "grip_half_mm": [
+    48.59899915754795,
+    29.427000045776367,
+    95.65050341188908
+  ],
+  "grip_width_mm": 58.854000091552734,
+  "width_within_62mm": true,
+  "initial_clamp_N": 18,
+  "faces": 16380,
+  "watertight": true,
+  "repair_removed_patch_diameter_mm": [
+    0.24091564050197772
+  ],
+  "hausdorff_certificate": {
+    "forward": {
+      "passed": false,
+      "reason": "bounded certificate memory cap",
+      "depth": 4
+    },
+    "reverse": {
+      "passed": false,
+      "reason": "bounded certificate memory cap",
+      "depth": 4
+    }
+  },
+  "reduced_and_repair_gate_passed": false,
+  "face_budget_passed": false,
+  "coacd_parts": [
+    "coll_00.stl",
+    "coll_01.stl"
+  ],
+  "preparation_note": "If reduction certificate fails, original repaired surface retained; face-budget gate honestly UNPASSED",
+  "script_sha256": "d0db87a385cfc5b54d71d4310ca356d444b8bbed78c9eed27e0719a58d1f3b22",
+  "input_sha256": "a4a0742635cf53dd55c19a4808dca2e121493bf37209d522c3a674812a7ca58e",
+  "grip_width_scope": "original vertex bounds in actual 20.2mm x/z pad footprint, NOT global bbox",
+  "global_bbox_extent_mm": [
+    97.197998046875,
+    66.62100219726562,
+    191.30101013183594
+  ],
+  "grip_patch_half_y_mm": [
+    29.440150926914384,
+    29.41384916463835
+  ],
+  "coacd_ms": 492.4802139867097,
+  "coacd_script_sha256": "3b074f38bd12a2ad59cd819ec3838daf069070d8108329f5925fa63cd7247c50",
+  "sha256": {
+    "original.stl": "70590d26c9f45d200daaa2ac43bc5dd9f1daaf9ab95e9171fb900c532c92939d",
+    "repaired_original.stl": "70590d26c9f45d200daaa2ac43bc5dd9f1daaf9ab95e9171fb900c532c92939d",
+    "coll_01.stl": "959420d4ee0e7ac5c380eae42317b4642f52006d61208a324dc22db936763cda",
+    "coll_00.stl": "082810a03600e2a955598894d13b1ebbc5a8fb22678f0677eb22ca801d2fbba9"
+  }
+}

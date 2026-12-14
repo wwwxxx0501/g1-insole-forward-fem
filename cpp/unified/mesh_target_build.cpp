@@ -2,6 +2,7 @@
 #include "cpp/contact/mesh_bvh.cuh"
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <cmath>
 #include <functional>
 #include <limits>
@@ -41,7 +42,8 @@ HostMesh build_mesh(std::vector<Vec> vertices,std::vector<Triangle> triangles){
   lo[a]=std::min(lo[a],v[a]);hi[a]=std::max(hi[a],v[a]);
  }
  double size=std::max({hi[0]-lo[0],hi[1]-lo[1],hi[2]-lo[2]});
- if(!(size>=1 && size<=500))throw std::invalid_argument("mesh extent must be 1..500 mm");
+ if(size<1.)throw std::invalid_argument("mesh extent "+std::to_string(size)+" mm < 1 mm: possible metre STL. Confirm --unit m (1000 mm/m) and set MJCF scale explicitly.");
+ if(size>500.)throw std::invalid_argument("mesh extent "+std::to_string(size)+" mm > 500 mm: possible micrometre STL or oversized scene. Confirm --unit um (0.001 mm/um) or split the target.");
  for(auto t:triangles){
   for(int j:t.v)if(j<0||j>=int(vertices.size()))throw std::invalid_argument("triangle index outside vertices");
   double area=.5*length(cross(sub(vertices[t.v[1]],vertices[t.v[0]]),sub(vertices[t.v[2]],vertices[t.v[0]])));
@@ -224,6 +226,23 @@ HostMesh build_mesh(std::vector<Vec> vertices,std::vector<Triangle> triangles){
   }
   if(common.size()>2)return true;
   Vec shared=m.vertices[common[0]];
+  // Coplanar faces sharing just one vertex intersect elsewhere exactly
+  // when their two planar angle sectors share a ray. Translate to the
+  // common vertex first so endpoint roundoff cannot manufacture a crossing.
+  if(length(cross(na,nb))==0.){
+   int drop=0;for(int j=1;j<3;++j)if(std::abs(na[j])>std::abs(na[drop]))drop=j;
+   int u=(drop+1)%3,v=(drop+2)%3;
+   auto orient=[&](Vec x,Vec y){return (long double)x[u]*y[v]-(long double)x[v]*y[u];};
+   auto rays=[&](Triangle face){
+    std::array<Vec,2> r;int n=0;
+    for(int i:face.v)if(i!=common[0])r[n++]=sub(m.vertices[i],shared);
+    if(orient(r[0],r[1])<0)std::swap(r[0],r[1]);
+    return r;
+   };
+   auto x=rays(tf),y=rays(tg);
+   auto inside=[&](const std::array<Vec,2>& r,Vec q){return orient(r[0],q)>=0 && orient(q,r[1])>=0;};
+   return inside(x,y[0]) || inside(x,y[1]) || inside(y,x[0]) || inside(y,x[1]);
+  }
   // Noncoplanar edge/face crossings away from the permitted shared vertex.
   auto crosses=[&](const Vec* x,const Vec* y){
    Vec normal=unit(cross(sub(y[1],y[0]),sub(y[2],y[0])));
@@ -273,3 +292,18 @@ HostMesh build_mesh(std::vector<Vec> vertices,std::vector<Triangle> triangles){
 }
 } }
 
+
+// CPU-only check shared by the STL preflight and the compiled MuJoCo importer.
+extern "C" int tactile_audit_triangles(const double* xyz,int nv,const int* indices,int nf,
+                                        int* normal_edits,char* error,int capacity){
+ using namespace tactile::mesh;
+ try{
+  if(!xyz || !indices || nv<1 || nf<1 || !normal_edits)throw std::invalid_argument("empty triangle input");
+  std::vector<Vec> vertices(nv);std::vector<Triangle> faces(nf);
+  for(int i=0;i<nv;++i)std::copy_n(xyz+3*i,3,vertices[i].x);
+  for(int i=0;i<nf;++i)std::copy_n(indices+3*i,3,faces[i].v);
+  auto mesh=build_mesh(std::move(vertices),std::move(faces));
+  *normal_edits=mesh.report.repaired_faces+mesh.report.reversed_components;
+  return 0;
+ }catch(const std::exception& e){if(error && capacity>0)std::snprintf(error,capacity,"%s",e.what());return -1;}
+}

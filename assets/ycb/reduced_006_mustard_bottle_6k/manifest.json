@@ -1,0 +1,84 @@
+{
+  "name": "006_mustard_bottle",
+  "source_kind": "Hausdorff_certified_decimated_official_YCB_scan",
+  "raw_YCB_scan": false,
+  "source_url": "https://ycb-benchmarks.s3.amazonaws.com/data/google/006_mustard_bottle_google_16k.tgz",
+  "mesh_file": "original.stl",
+  "mesh_scale": 0.001,
+  "mass_kg": 0.603,
+  "mass_scope": "published nominal YCB assigned mass, not a new weighing",
+  "nominal_source": "https://publications.ri.cmu.edu/storage/publications/pub_files/2015/8/ycb_journal_v26.pdf",
+  "volume_mm3": 611832.4354374422,
+  "inertial_pos_m": [
+    0.0002862298584807765,
+    0.0003892035622269847,
+    -0.017459327469345712
+  ],
+  "fullinertia_kg_m2": [
+    0.0014652920357106805,
+    0.0016125990837014522,
+    0.0004228588968349344,
+    7.581135604911745e-05,
+    -4.943533593372451e-06,
+    -7.045696908199397e-06
+  ],
+  "grasp_center_mm": [
+    0.0,
+    0.6095008850097656,
+    0.0
+  ],
+  "grip_half_mm": [
+    48.59899915754795,
+    29.427000045776367,
+    95.65050341188908
+  ],
+  "grip_width_mm": 58.854000091552734,
+  "width_within_62mm": true,
+  "initial_clamp_N": 18,
+  "faces": 6000,
+  "watertight": true,
+  "repair_removed_patch_diameter_mm": [
+    0.24091564050197772
+  ],
+  "hausdorff_certificate": {
+    "forward": {
+      "passed": true,
+      "continuum_upper_mm": 0.1499957377715156,
+      "depth": 5
+    },
+    "reverse": {
+      "passed": true,
+      "continuum_upper_mm": 0.1499999158544925,
+      "depth": 7
+    }
+  },
+  "reduced_and_repair_gate_passed": true,
+  "face_budget_passed": true,
+  "coacd_parts": [
+    "coll_00.stl",
+    "coll_01.stl"
+  ],
+  "preparation_note": "If reduction certificate fails, original repaired surface retained; face-budget gate honestly UNPASSED",
+  "script_sha256": "907a2613c50b0ac7a5d63ebb1723f45d99795f08411b5193beb0711034bb9676",
+  "input_sha256": "a4a0742635cf53dd55c19a4808dca2e121493bf37209d522c3a674812a7ca58e",
+  "grip_width_scope": "original vertex bounds in actual 20.2mm x/z pad footprint, NOT global bbox",
+  "global_bbox_extent_mm": [
+    97.197998046875,
+    66.62100219726562,
+    191.30101013183594
+  ],
+  "grip_patch_half_y_mm": [
+    29.440150926914384,
+    29.41384916463835
+  ],
+  "coacd_ms": 492.4802139867097,
+  "coacd_script_sha256": "3b074f38bd12a2ad59cd819ec3838daf069070d8108329f5925fa63cd7247c50",
+  "sha256": {
+    "original.stl": "6ddaa063c4340de4fd813fe82c05042b0fc6154b96053d8acc7c205a69b171c8",
+    "coll_01.stl": "959420d4ee0e7ac5c380eae42317b4642f52006d61208a324dc22db936763cda",
+    "coll_00.stl": "082810a03600e2a955598894d13b1ebbc5a8fb22678f0677eb22ca801d2fbba9"
+  },
+  "official_scan_derived": true,
+  "coacd_scope": "explicit old original-scan environment proxy; tactile uses certified decimated surface",
+  "certified_raw_input_sha256": "a4a0742635cf53dd55c19a4808dca2e121493bf37209d522c3a674812a7ca58e"
+}

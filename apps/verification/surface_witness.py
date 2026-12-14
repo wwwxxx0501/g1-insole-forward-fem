@@ -45,6 +45,7 @@ def chain_tractions(pos,before,area,w,offset,spec):
     force[mask]=values
     return force
 def score(pair,prev,wrench,kind):
+    model=pair.model
     results=[];pair.get_state()
     for i,(old,prior,anchor) in enumerate(prev):
         p=pair.pads[i];u=p.q.get();pose=p.pose.get();rule=p.rule.get()
@@ -54,17 +55,26 @@ def score(pair,prev,wrench,kind):
             buf=[x for x in p.memory if x.dtype==np.float64 and x.ndim==1 and x.size==size]
             assert len(buf)==1;spec=buf[0].get()[:7+24*24]
         geometry={'sphere':('sphere',5.,0.),'cylinder':('cylinder',5.,10.)}.get(kind)
-        provider=None
+        provider=None;extra=None
         if kind=='mesh':
             from mesh_numpy_reference import MeshReference
-            model=pair.model;g=model.geom('object_native' if any(model.geom(i).name=='object_native' for i in range(model.ngeom)) else 'object_visual').id;mid=model.geom_dataid[g]
+            g=model.geom('object_native' if any(model.geom(i).name=='object_native' for i in range(model.ngeom)) else 'object_visual').id;mid=model.geom_dataid[g]
             va=model.mesh_vertadr[mid];fa=model.mesh_faceadr[mid]
             ref=MeshReference(1000*np.asarray(model.mesh_vert[va:va+model.mesh_vertnum[mid]],dtype=float),model.mesh_face[fa:fa+model.mesh_facenum[mid]])
             provider=lambda pos,before,area,w,ix:ref.tractions(pos,before,area,w,ix,pose,prior,anchor)
-        mx,l2,J,F=assemble(p.X,p.T,p.fixed,p.mat,p.faces,rule,u,old,pose,prior,anchor,scale,cal,spec,geometry,dt_s=float(pair.model.opt.timestep),traction_provider=provider,
+            import os
+            if os.getenv('TACTILE_MESH_PURE_IPC')=='1':
+                from mesh_exact_numpy import PureReference
+                coeff=tuple(float(os.getenv(k,str(v))) for k,v in [('TACTILE_PURE_C_FV',.5),('TACTILE_PURE_C_VF',.5),('TACTILE_PURE_C_EE',.35)])
+                extra=PureReference(ref,p.faces).evaluate(p.X,u,pose,old,prior,anchor,coeff)
+                provider=lambda pos,before,area,w,ix:np.zeros_like(pos)
+            elif os.getenv('TACTILE_MESH_EXACT_IPC')=='1':
+                from mesh_exact_numpy import ExactReference
+                extra=ExactReference(ref,p.faces).evaluate(p.X,u,pose,float(os.getenv('TACTILE_MESH_EXACT_IPC_WEIGHT','1e-4')))
+        stats={};mx,l2,J,F=assemble(p.X,p.T,p.fixed,p.mat,p.faces,rule,u,old,pose,prior,anchor,scale,cal,spec,geometry,dt_s=float(pair.model.opt.timestep),traction_provider=provider,
                             box_half=1000*np.asarray(pair.model.geom('object_native' if any(model.geom(i).name=='object_native' for i in range(model.ngeom)) else 'object_visual').size) if kind=='box' else None,
-                            box_edge=p.box_edge_mm if kind=='box' else .5)
-        results.append(dict(max_N=float(mx),L2_N=float(l2),min_J=float(J),
+                            box_edge=p.box_edge_mm if kind=='box' else .5,diagnostics=stats,extra_contact_forces=extra['force'] if extra else None)
+        results.append(dict(**stats,max_N=float(mx),L2_N=float(l2),min_J=float(J),
                             wrench_delta_N=float(np.linalg.norm(F-wrench[i,:3])),
                             cpu_pass=bool(mx<=json.loads((ROOT/'configs/default_runtime.json').read_text())['fr3']['max_N'] and np.linalg.norm(F-wrench[i,:3])<1e-9 and J>0)))
     return results

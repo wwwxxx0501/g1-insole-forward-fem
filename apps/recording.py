@@ -11,8 +11,14 @@ class VideoTrace:
    with p.stream:
     ids=p.surface_index_gpu
     local=p.X[p.surface_vertex_ids]+p.q[ids].get()
-    f=p.surface_force_buffer.reshape(len(p.faces),-1,3).sum(1)
-    f=__import__('cupy').where((p.surface_gap_buffer<=.005+1e-9)[:,None],f,0.)
+    primitive=getattr(p,'surface_primitive_force_buffer',None)
+    if getattr(p,'mesh_pure_ipc',False):
+     if primitive is None:raise RuntimeError('missing pure primitive recording buffer')
+     f=primitive.sum(1)
+    else:
+     f=p.surface_force_buffer.reshape(len(p.faces),-1,3).sum(1)
+     f=__import__('cupy').where((p.surface_gap_buffer<=.005+1e-9)[:,None],f,0.)
+     if primitive is not None:f=f+primitive.sum(1)
     f=f.get()
    site=pair.model.site(('left','right')[side]+('_face' if self.family=='fr3' else '_insole_pcb')).id
    R=data.site_xmat[site].reshape(3,3).copy();origin=data.site_xpos[site]-(.0074*R[:,2] if self.family=='fr3' else 0.)
@@ -43,5 +49,5 @@ class VideoTrace:
        skin_valid=np.asarray([a['valid'] for a in self.surface_samples]),
        skin_triangles=self.surface_pair.pads[0].surface_triangles,
        skin_reference_xy_mm=self.surface_pair.pads[0].X[self.surface_pair.pads[0].surface_vertex_ids,:2],
-       skin_coordinate_version=np.asarray(2),skin_definition='Face-averaged normal contact load/current deformed area. Recorded outside timed stepping; not inferred from Hall.')
+       skin_coordinate_version=np.asarray(2),skin_definition='Face-averaged normal contact load including enabled conservative VF/FV/EE forces/current deformed area. Recorded outside timed stepping; not inferred from Hall.')
   self.path.parent.mkdir(parents=True,exist_ok=True);np.savez_compressed(self.path,**values)

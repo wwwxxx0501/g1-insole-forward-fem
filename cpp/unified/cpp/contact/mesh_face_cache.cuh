@@ -3,9 +3,37 @@
 namespace tactile { namespace mesh {
 struct FaceCache {
  Vec face[3],center{};double radius=0,dh=0,continuous_lower=0;
+ Vec cert_face[3];double cert_lower=0.;bool has_cert=false;
  int count=0;bool valid=false,overflow=false;
  Vec candidate_center{};double candidate_radius=0;int reused=0;
 };
+TM_HD bool candidate_ball_contains(const FaceCache& b,const Vec* points,int count){
+ if(!b.valid||b.overflow||!(b.continuous_lower>0.)||!(b.candidate_radius>0.)||!(b.dh>0.)||!finite(b.candidate_radius)||count<1||count>6)return false;
+ double reach=0.,coordinate=1.;
+ for(int j=0;j<3;j++){if(!finite(b.candidate_center[j]))return false;coordinate=fmax(coordinate,fabs(b.candidate_center[j]));}
+ for(int i=0;i<count;i++){for(int j=0;j<3;j++){if(!finite(points[i][j]))return false;coordinate=fmax(coordinate,fabs(points[i][j]));}reach=fmax(reach,length(sub(points[i],b.candidate_center)));}
+ double guard=2048*Epsilon*(1+coordinate+reach+b.candidate_radius);return reach+guard<b.candidate_radius;
+}
+// Complete-ball certificate. Besides unsigned separation, prove connection
+// to a previously certified exterior point (essential for3-point cache reuse).
+TM_HD double candidate_ball_lower(MeshView m,const FaceCache& b,const int* ids,const Vec* points,int count,bool separation_only=false){
+ if(!b.valid||b.overflow||!(b.continuous_lower>0.)||!(b.candidate_radius>0.)||!(b.dh>0.)||count<1||count>6||b.count<0||!finite(b.continuous_lower)||!finite(b.candidate_radius))return 0.;
+ double reach=0.,coordinate=1.;
+ for(int j=0;j<3;j++){if(!finite(b.candidate_center[j])||!finite(b.face[0][j]))return 0.;coordinate=fmax(coordinate,fabs(b.candidate_center[j]));}
+ for(int i=0;i<count;i++){for(int j=0;j<3;j++){if(!finite(points[i][j]))return 0.;coordinate=fmax(coordinate,fabs(points[i][j]));}reach=fmax(reach,length(sub(points[i],b.candidate_center)));}
+ reach=fmax(reach,length(sub(b.face[0],b.candidate_center)));
+ double guard=2048*Epsilon*(1+coordinate+reach+b.candidate_radius);
+ if(!(reach+guard<b.candidate_radius))return 0.;
+ Vec join[2]={b.face[0],points[0]};
+ bool exterior=length(sub(points[0],b.face[0]))+guard<b.continuous_lower;
+ double lower=b.dh;
+ for(int k=0;k<b.count;k++){
+  int tid=ids[k];if(tid<0||tid>=m.nf)return 0.;auto t=m.triangles[tid];Vec tri[3]={m.vertices[t.v[0]],m.vertices[t.v[1]],m.vertices[t.v[2]]};
+  if(!exterior){auto bridge=hull_triangle(join,2,tri,96,1.e-300,true);if(!bridge.valid||!(bridge.lower>0.))return 0.;}
+  auto g=hull_triangle(points,count,tri,96,separation_only?1.e-300:lower,true);if(!g.valid)return 0.;lower=fmin(lower,g.lower);if(!(lower>0.))return 0.;
+ }
+ return lower;
+}
 // One BVH candidate traversal PER FACE; samples only scan this complete list.
 // Cache lifetime is one geometry assessment until moving-face recertification.
 TM_HD FaceCache build_face_cache(MeshView m,const Vec* face,double dh,int* ids,int capacity,const FaceCache* previous=nullptr){
@@ -17,16 +45,25 @@ TM_HD FaceCache build_face_cache(MeshView m,const Vec* face,double dh,int* ids,i
  // displacement. Reuse a positive old certificate only after subtracting
  // this bound (outward guarded); it certifies the whole swept homotopy.
  bool reused_certificate=false;
- if(previous && previous->valid && !previous->overflow){
-  double displacement=0.;for(int k=0;k<3;++k)displacement=fmax(displacement,length(sub(face[k],previous->face[k])));
-  double guard=2048*Epsilon*(1+length(c.center)+c.radius+displacement);
-  double lower=previous->continuous_lower-displacement-guard;
-  if(displacement+guard<=.25*previous->continuous_lower && lower>0.){
-   c.continuous_lower=lower;reused_certificate=true;
+ if(previous && previous->valid && !previous->overflow && previous->has_cert){
+  double displacement=0.;for(int k=0;k<3;++k)displacement=fmax(displacement,length(sub(face[k],previous->cert_face[k])));
+  double guard=displacement==0.?0.:2048*Epsilon*(1+length(c.center)+c.radius+displacement);
+  double lower=previous->cert_lower-displacement-guard;
+  if(displacement+guard<=.25*previous->cert_lower && lower>0.){
+   c.continuous_lower=lower;c.cert_lower=previous->cert_lower;c.has_cert=true;for(int k=0;k<3;++k)c.cert_face[k]=previous->cert_face[k];reused_certificate=true;
+  }
+ }
+ if(!reused_certificate && previous && previous->valid && !previous->overflow && previous->count<=capacity && dh<=previous->dh){
+  double lower=candidate_ball_lower(m,*previous,ids,face,3);
+  if(lower>0.){
+   c.continuous_lower=lower;c.has_cert=previous->has_cert;c.cert_lower=previous->cert_lower;
+   for(int k=0;k<3;k++)c.cert_face[k]=previous->cert_face[k];
+   c.count=previous->count;c.candidate_center=previous->candidate_center;c.candidate_radius=previous->candidate_radius;c.reused=1;c.valid=true;return c;
   }
  }
  if(!reused_certificate){
   auto cert=hull_mesh(m,face,3);c.continuous_lower=cert.lower;
+  c.cert_lower=cert.lower;c.has_cert=cert.valid;for(int k=0;k<3;++k)c.cert_face[k]=face[k];
   if(!cert.valid||!(cert.lower>0))return c;
  }
  // Only a positive continuous lower bound >= dh proves zero contribution.

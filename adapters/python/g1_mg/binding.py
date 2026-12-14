@@ -16,8 +16,11 @@ def bind(lib,data,pad,index,kind="plane"):
     def raw(file,name):return Kernel(core,file,name)
     with np.load(pad.path) as mesh:
         fr = 'xyz_mm' in mesh
+        embed = fr or getattr(pad,'stepped_g1',False)
         if fr:
             xyz, fixed = mesh['xyz_mm'], mesh['fixed']
+        elif embed:
+            xyz,fixed=mesh['nodes'],pad.fixed
         else:
             xyz=mesh['nodes'];fixed=mesh['fixed']
             free=np.ones(len(xyz),bool);free[fixed]=False
@@ -34,13 +37,14 @@ def bind(lib,data,pad,index,kind="plane"):
         bad=cp.zeros(1,'i')
         embedding = None
         pitches = [4.,8.,20.]
-        if fr:
+        if embed:
             from .column_embedding import ColumnEmbedding
             embedding = ColumnEmbedding(xyz,fixed,ip,col,k)
             coords,bottom = embedding.coords,embedding.bottom
-            columns=len(bottom);pitches=[3.,6.]
+            columns=len(bottom)
+            if fr:pitches=[3.,6.]
         desc=[{'free_dof':3*n,'columns':columns}]
-        level=Tree(coords,bottom,embedding.row if fr else ip,embedding.col if fr else col,embedding.blocks if fr else k,pitches,48,bad,desc,raw,fr3=fr)
+        level=Tree(coords,bottom,embedding.row if embed else ip,embedding.col if embed else col,embedding.blocks if embed else k,pitches,48,bad,desc,raw,fr3=fr)
         if os.getenv('TACTILE_MG_ROUND_PROBE')=='1':
             # First word is the V-cycle counter; rows contain cumulative counts
             # and contact categories, followed by one byte-state (int) per vertex.
@@ -61,12 +65,12 @@ def bind(lib,data,pad,index,kind="plane"):
         rhs.fill(1);source_rhs=cp.zeros(level.n,dtype=rhs.dtype);amp=cp.empty(1,'f')
         def prepare():
             bad.fill(0)
-            if fr:embedding.refresh()
+            if embed:embedding.refresh()
             level.factor()
             normalize()
         def normalize():
             amp[:]=cp.maximum(cp.linalg.norm(rhs),cp.float32(1.e-25))
-            if fr:
+            if embed:
                 source_rhs.reshape(-1,3)[embedding.node]=(rhs/amp).reshape(-1,3)
             else:cp.divide(rhs,amp,out=source_rhs)
         def capture(fn):
@@ -95,7 +99,7 @@ def bind(lib,data,pad,index,kind="plane"):
             raise ValueError('Krylov iteration cap must be in [1, 64]')
         online=BoundedBiCG(level,source_rhs,stream,core,tol=eta if adaptive else .002,cap=max_iterations)
         def finish():
-            sol=online.x.reshape(-1,3)[embedding.node].reshape(-1) if fr else online.x
+            sol=online.x.reshape(-1,3)[embedding.node].reshape(-1) if embed else online.x
             cp.multiply(sol,amp,out=out)
             # A bad column factor must provoke the native true-defect guard.
             out[:]=cp.where(bad==0,out,cp.float32(0.))
@@ -145,7 +149,7 @@ def bind(lib,data,pad,index,kind="plane"):
                     backup.start()
                 start_graph,start_pool=capture(prepare_correction)
             def publish_backup():
-                solution=backup.x.reshape(-1,3)[embedding.node].reshape(-1) if fr else backup.x
+                solution=backup.x.reshape(-1,3)[embedding.node].reshape(-1) if embed else backup.x
                 if correct:solution=solution+origin
                 cp.multiply(solution,amp,out=out)
                 out[:]=cp.where(bad==0,out,cp.float32(0.))
@@ -155,14 +159,14 @@ def bind(lib,data,pad,index,kind="plane"):
                 raise RuntimeError('guarded Krylov recovery leaves could not be bound')
             pad.krylov_backup=(backup,pub,backup_pool,start_graph,start_pool,
                                origin if correct else None,correction_rhs,correction_tol)
-        if fr and os.getenv("TACTILE_BSR_CHECK")=="1":
+        if embed and (os.getenv("TACTILE_BSR_CHECK")=="1" or (not fr and (os.getenv("TACTILE_PLANE_LM")=="1" or os.getenv("TACTILE_KNN")=="1"))):
             # The nonlinear system uses the original free-node ordering.
             # The padded column embedding belongs only to the preconditioner.
             pad.bsr_pattern=(cp.asarray(ip),cp.asarray(col))
             lib.bind_mg_block_pattern.argtypes=[ptr,ct.c_int,ptr,ptr,ct.c_int]
             if lib.bind_mg_block_pattern(data._address,index,pad.bsr_pattern[0].data.ptr,pad.bsr_pattern[1].data.ptr,n):
                 raise RuntimeError("invalid FR3 finest block ordering")
-        if not fr and (os.getenv("TACTILE_BSR_CHECK")=="1" or os.getenv("TACTILE_PLANE_LM")=="1" or os.getenv("TACTILE_KNN")=="1"):
+        if not embed and (os.getenv("TACTILE_BSR_CHECK")=="1" or os.getenv("TACTILE_PLANE_LM")=="1" or os.getenv("TACTILE_KNN")=="1"):
             lib.bind_mg_block_pattern.argtypes=[ptr,ct.c_int,ptr,ptr,ct.c_int]
             if lib.bind_mg_block_pattern(data._address,index,level.ip.data.ptr,level.col.data.ptr,n):
                 raise RuntimeError("invalid finest block ordering")
@@ -174,7 +178,7 @@ def bind(lib,data,pad,index,kind="plane"):
         if adaptive or reuse:
             def refresh_numeric():
                 bad.fill(0)
-                if fr:embedding.refresh()
+                if embed:embedding.refresh()
                 level.factor()
             numeric,npool=capture(refresh_numeric)
             rhs_graph,rpool=capture(normalize)

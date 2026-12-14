@@ -4,9 +4,24 @@ import ctypes as ct,copy,json,os,time
 from xml.etree import ElementTree as E
 import numpy as np
 import mujoco as mj
-from unified import NativePair,mesh_path,cp
+from unified import NativePair,mesh_path,cp,StepRejected,checked_step
 ROOT=Path(__file__).resolve().parents[2]
 CONTRACT="tactile_env/1"
+
+def cutoff_info(lib,data):
+ """Status of the most recent sampled field on each pad (including held reads)."""
+ fn=lib.cutoff_guard_status
+ fn.argtypes=[ct.c_void_p,ct.c_int,ct.POINTER(ct.c_double)]
+ flags=[];peaks=[]
+ for j in (0,1):
+  peak=ct.c_double()
+  rc=fn(data._address,j,ct.byref(peak))
+  if rc<0:raise RuntimeError('unbound cutoff guard')
+  flags.append(bool(rc))
+  peaks.append(peak.value)
+ return dict(cutoff_guard_triggered=any(flags),cutoff_guard_per_pad=flags,
+             film_max_displacement_mm=peaks)
+
 def _lib():
  path=ROOT/'build/libtactile_mujoco.so';mj.mj_loadPluginLibrary(str(path));return ct.CDLL(str(path))
 def _plugins(root,nodes,family,site_names,target):
@@ -76,7 +91,10 @@ def _g1(hall_stride):
  return m,d,pair,sites,opts
 class _TactileEnv:
  CONTRACT=CONTRACT
- def __init__(self,*,mesh_file=None,mesh_scale=.001,subdiv=7,hall_stride=20,max_steps=None,native_pair=None,site_names=None,take_ownership=False):
+ def __init__(self,*,mesh_file=None,mesh_scale=.001,subdiv=7,hall_stride=20,max_steps=None,native_pair=None,site_names=None,take_ownership=False,on_failure='structured_stop',audit_magnetics=False):
+  self.audit_magnetics=audit_magnetics
+  if on_failure not in ('raise','structured_stop'):raise ValueError('on_failure must be raise or structured_stop')
+  self.on_failure=on_failure
   if mesh_file is not None and self.family!='fr3':raise ValueError('G1 STL terrain is not supported; default G1 uses analytic Plane')
   if mesh_file is not None and os.getenv('TACTILE_EXPERIMENTAL_MESH')!='1':raise ValueError('Original STL backend requires explicit TACTILE_EXPERIMENTAL_MESH=1')
   if mesh_file is not None and not Path(mesh_file).is_file():raise FileNotFoundError(mesh_file)
@@ -103,6 +121,34 @@ class _TactileEnv:
   if info['invalid']:raise RuntimeError('initial state did not pass physical checks: '+str(info))
   self._last_obs=copy.deepcopy(obs);self._last_info=dict(info)
   return obs,info
+ def _magnetic_contract(self):
+  # Query effective bindings. Distances are optional and read sampled sources,
+  # including the peer for FR3, without advancing the asynchronous Hall clock.
+  fn=self.lib.magnetic_contract
+  fn.argtypes=[ct.c_void_p,ct.c_int,ct.POINTER(ct.c_int),ct.POINTER(ct.c_int)]
+  modes=[];laws=[];dist=[]
+  for side in (0,1):
+   local,polar=ct.c_int(),ct.c_int()
+   if fn(self.data._address,side,ct.byref(local),ct.byref(polar)):raise RuntimeError('unbound Hall')
+   modes.append('reference' if local.value else 'full')
+   laws.append('R' if polar.value else 'F')
+  guard=cutoff_info(self.lib,self.data)
+  for j,fallback in enumerate(guard['cutoff_guard_per_pad']):
+   if fallback:modes[j]='full'
+  if self.audit_magnetics:
+   from scipy.spatial import cKDTree
+   xyz=[p.hall_locations.get(stream=p.stream).astype(float) for p in self.pair.pads]
+   for i,p in enumerate(self.pair.pads):
+    points=xyz[i]
+    if self.family=='fr3':
+     a,b=self.sites[i],self.sites[1-i]
+     A,B=[self.data.site_xmat[j].reshape(3,3) for j in (a,b)]
+     offset=1000*(self.data.site_xpos[b]-self.data.site_xpos[a])-7.4*(B[:,2]-A[:,2])
+     points=np.vstack([points,(xyz[1-i]@B.T+offset)@A])
+    dist.append(float(cKDTree(p.hall_chips.get(stream=p.stream)).query(points)[0].min()))
+  return dict(**guard,cutoff_definition=modes[0] if modes[0]==modes[1] else modes,
+              polar_rotation=laws[0] if laws[0]==laws[1] else laws,
+              min_r_mm=min(dist) if dist else None,min_r_mm_per_pad=dist)
  def _collect(self):
   m,d=self.model,self.data;wrench=[];hall=[];pressures=[];metrics=np.zeros((2,12));overflow=0;pairs=None
   for i,p in enumerate(self.pair.pads):
@@ -110,8 +156,13 @@ class _TactileEnv:
    self.lib.pilot_trace(d._address,i,metrics[i].ctypes.data)
    with p.stream:
     u=p.q[p.surface_index_gpu].get();local=p.X[p.surface_vertex_ids]+u
-    force=p.surface_force_buffer.reshape(len(p.faces),-1,3).sum(1).get();gap=p.surface_gap_buffer.get()
-    force=np.where((gap<=.005+1e-9)[:,None],force,0.)
+    primitive=getattr(p,'surface_primitive_force_buffer',None)
+    if getattr(p,'mesh_pure_ipc',False):
+     force=primitive.sum(1).get()
+    else:
+     force=p.surface_force_buffer.reshape(len(p.faces),-1,3).sum(1).get();gap=p.surface_gap_buffer.get()
+     force=np.where((gap<=.005+1e-9)[:,None],force,0.)
+     if primitive is not None:force+=primitive.sum(1).get()
     if p.mesh_diagnostic is not None:
      self.lib.mesh_face_stats.argtypes=[ct.c_void_p,ct.c_int,ct.c_void_p];b=cp.empty((len(p.faces),7),'d')
      if self.lib.mesh_face_stats(d._address,i,b.data.ptr):raise RuntimeError('mesh diagnostics unavailable')
@@ -129,6 +180,9 @@ class _TactileEnv:
   obs=dict(joint_qpos=d.qpos[self.qids].copy(),joint_qvel=d.qvel[self.vids].copy(),wrench_N_Nm=np.asarray(wrench),pressure_kPa=np.asarray(pressures),Hall_uT=np.asarray(hall))
   finite=all(np.isfinite(v).all() for v in obs.values())
   info=dict(contract=CONTRACT,family=self.family,native_N=native,min_J=float(metrics[:,10].min()),min_d_mm=float(metrics[:,11].min()),max_N=float(metrics[:,9].max()),overflow=overflow,pairs=pairs,wall_ms=0.,step=self._step,simulation_time_s=float(d.time),wrench_frame='pad_local',pressure_definition='normal FEM face force / current deformed area',Hall_stride_steps=self.hall_stride if self.family=='g1' else 1,mesh_file=str(self.mesh_file) if self.mesh_file else None)
+  jac = self.pair.jacobian_extrema()
+  info.update(self._magnetic_contract())
+  info.update(jacobian_per_pad=jac,max_J=max(jac['max_J']),macro_ratio_max=max(jac['macro_ratio_max']))
   info['invalid']=bool(not finite or native!=0 or overflow or not(info['min_J']>0) or not(info['min_d_mm']>0) or not(0.<=info['max_N']<=self.opts['max_N']))
   return obs,info
  def step(self,action=None):
@@ -141,9 +195,15 @@ class _TactileEnv:
    self.data.ctrl[:]=ctrl
   start=time.perf_counter()
   try:
-   mj.mj_step(self.model,self.data);self._step+=1;obs,info=self._collect()
+   checked_step(self.lib,self.model,self.data)
+   self._step+=1;obs,info=self._collect()
   except Exception as e:
    obs=copy.deepcopy(self._last_obs);info=dict(self._last_info,invalid=True,error=repr(e),step=self._step,diagnostic_state='last_accepted_before_exception')
+   if isinstance(e,StepRejected):
+    info['failure']=dict(kind=e.kind,status=e.status,side=e.side,detail=str(e))
+    if self.on_failure=='raise':
+     self._invalid=True
+     raise
   info['wall_ms']=1000*(time.perf_counter()-start);self._invalid=info['invalid'];self._last_obs,self._last_info=copy.deepcopy(obs),dict(info)
   truncated=bool(self.max_steps is not None and self._step>=self.max_steps)
   return obs,0.,bool(info['invalid']),truncated,info

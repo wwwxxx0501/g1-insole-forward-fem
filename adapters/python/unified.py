@@ -8,6 +8,20 @@ from scipy.spatial.transform import Rotation
 from direct_setup import DeviceLU
 ROOT=Path(__file__).resolve().parents[2]
 P=ct.c_void_p
+class StepRejected(RuntimeError):
+ def __init__(self,status,side,detail):
+  super().__init__(detail)
+  self.status=status
+  self.side=side
+  self.kind={6:'equilibrium',7:'budget',8:'budget',11:'overflow',12:'invalid_input'}.get(status,'solver')
+
+def checked_step(lib,m,d):
+ lib.tactile_checked_step.argtypes=[P,P,ct.POINTER(ct.c_int),ct.c_char_p,ct.c_int]
+ side=ct.c_int(-1)
+ message=ct.create_string_buffer(1024)
+ rc=lib.tactile_checked_step(m._address,d._address,ct.byref(side),message,len(message))
+ if rc:raise StepRejected(rc,side.value,message.value.decode())
+
 def pointers(names):return [(s,P) for s in names.split()]
 class Layout(ct.Structure):
     _fields_=[(k,ct.c_int) for k in 'np nt nf nface order kind'.split()]+[(k,ct.c_double) for k in ['eta','mu']]+pointers('id local tet free tri mat G V mu_el lam X rule area u prev pose prior shape compact rtet ev J rv ven field h sca at friction normals rout')+[('friction_eps_mm',ct.c_double)]+pointers('anchor_offset contact_nodes column_top')
@@ -46,14 +60,39 @@ class BoundPad:
     previous=property(lambda self:self._state_view(1))
     pose=property(lambda self:self._state_view(2))
     prior=property(lambda self:self._state_view(3))
-    def __init__(self,lib,model,data,instance,family,mode,kind,pose,seed=None,compensate=False,subdiv=12,reference_mesh=None,bulk_E_MPa=None,sphere_radius_mm=None,calibration_center_xy=None,nominal_material=False,linear_solver="direct",box_search=None,object_geom_name=None,graph_pool=False,mesh_environment=None,box_edge_mm=None):
+    def __init__(self,lib,model,data,instance,family,mode,kind,pose,seed=None,compensate=False,subdiv=12,reference_mesh=None,bulk_E_MPa=None,sphere_radius_mm=None,calibration_center_xy=None,nominal_material=False,linear_solver="direct",box_search=None,object_geom_name=None,graph_pool=False,mesh_environment=None,box_edge_mm=None,experimental_prism_fbar=False,experimental_mesh=None,experimental_fbar_stab_alpha=0.0):
         if compensate and (family,mode)!=('fr3','online'):raise ValueError('FR3 h1.4 compensation only')
         if family=='g1' and kind=='box' and os.getenv('TACTILE_EXPERIMENTAL_G1_BOX')!='1':raise ValueError('G1 Box is experimental; only controlled rounded-step fixtures qualified, not whole-robot stair walking; set TACTILE_EXPERIMENTAL_G1_BOX=1 explicitly')
-        if kind=='heightfield':raise ValueError('Heightfield backend not implemented or qualified')
+        if kind in ('hfield','heightfield'):raise ValueError('hfield target unsupported: triangulate a closed surface and select an mjGEOM_MESH target')
+        supported={'fr3':('sphere','box','capsule','chain','cylinder','mesh'),'g1':('plane','sphere','box','mesh')}
+        if kind not in supported.get(family,()):
+            raise ValueError(f"Unsupported {family=} {kind=}. Select a supported target from {supported}.")
         self.stream=cp.cuda.Stream(non_blocking=True);self.memory=[]
         if reference_mesh is not None and (family!='g1' or kind not in ('plane','box','heightfield') or mode!='offline_reference'):
             raise ValueError('explicit reference meshes are for prescribed G1 analytic terrain trajectories')
         self.path=Path(reference_mesh) if reference_mesh is not None else mesh_path(family,mode)
+        self.stepped_g1 = False
+        if experimental_mesh is not None:
+            if family!='g1' or kind not in ('plane','mesh') or reference_mesh is not None:
+                raise ValueError('experimental connectivity requires G1 plane or static mesh')
+            with np.load(self.path) as base, np.load(experimental_mesh) as candidate:
+                if 'experimental_g1_version' in candidate:
+                    if (Path(experimental_mesh).resolve().parent != self.path.resolve().parent/'candidates'
+                            or int(candidate['experimental_g1_version']) != 1):
+                        raise ValueError('unsupported experimental G1 geometry')
+                    self.stepped_g1 = bool(candidate['stepped'])
+                    nodes, cells = candidate['nodes'], candidate['cells']
+                    if (model.plugin_statenum[instance] != 3*len(nodes)+13
+                            or not np.isfinite(nodes).all() or cells.min()<0 or cells.max()>=len(nodes)
+                            or not np.all(nodes[candidate['top'],2]==base['nodes'][base['top'][0,0],2])
+                            or not np.array_equal(candidate['material'],(nodes[cells,2].min(1)>=base['nodes'][base['cells'][base['material']==1],2].min()))
+                            or (seed is not None and np.shape(seed)!=nodes.shape)):
+                        raise ValueError('inconsistent G1 geometry, state or material')
+                else:
+                    for name in ('nodes','fixed','material'):
+                        if not np.array_equal(base[name],candidate[name]):
+                            raise ValueError('experimental connectivity changed '+name)
+            self.path=Path(experimental_mesh)
         z=np.load(self.path);fr=family=='fr3'
         if fr:
             X=z['xyz_mm'];T=z['tet'];fixed=z['fixed'];mat=z['mat']
@@ -109,7 +148,6 @@ class BoundPad:
             raise ValueError('mesh backend is experimental until P1-P5 gates pass; set TACTILE_EXPERIMENTAL_MESH=1 only for validation')
 
         sphere=kind=='sphere'
-        if (fr and kind=='plane') or (not fr and kind not in ('plane','sphere','box')):raise ValueError((kind,family))
         object_geom=model.geom(object_geom_name) if object_geom_name is not None else None
         if fr and kind in ('sphere','cylinder'):
             if object_geom is None:raise ValueError('specify the bound MuJoCo object geometry')
@@ -138,14 +176,35 @@ class BoundPad:
         self.box_edge_mm=float(shape[2]) if kind=='box' else None
         self.mesh_diagnostic=None
         if kind=='mesh':
-            if not fr or object_geom is None or int(np.asarray(object_geom.type).item())!=7:
-                raise ValueError('mesh v1 requires an FR3 pad and explicit MuJoCo mesh geom')
+            if object_geom is None or int(np.asarray(object_geom.type).item())!=7 or int(object_geom.dataid.item())<0:
+                raise ValueError(f"Target {object_geom_name!r} requires mjGEOM_MESH with a named <asset><mesh> and valid geom_dataid")
+            asset=int(object_geom.dataid.item())
+            start=int(model.mesh_vertadr[asset])
+            vertices=model.mesh_vert[start:start+int(model.mesh_vertnum[asset])]
+            extent=1000.*float(np.ptp(vertices,axis=0).max())
+            if not 1.<=extent<=500.:
+                hint='possible metre coordinates: confirm --unit m' if extent<1 else 'possible micrometres or oversized scene: confirm --unit um or split the target'
+                raise ValueError(f"Target {object_geom_name!r} compiled extent {extent:g} mm outside 1..500 mm; {hint}. Check MJCF mesh scale.")
+            if not fr and (family!='g1' or int(object_geom.bodyid.item())!=0 or mesh_environment!='disabled'):
+                raise ValueError('G1 mesh requires a world-fixed target with native contact disabled')
+            if not fr or (os.getenv('TACTILE_MESH_PURE_IPC')=='1' and os.getenv('TACTILE_PURE_RIGID_SEED','1')=='1'):
+                heights=X[column_top,2]
+                if (len(surface)!=len(top) or not np.isfinite(X).all() or np.any(heights<=0.) or
+                    np.any(X[:,2]<0.) or np.any(X[:,2]>heights) or np.any(~fixed[X[:,2]==0.])):
+                    raise ValueError('Mesh pose predictor requires one upper surface per XY column and fixed nodes along the basal plane at z=0 mm')
             policies={'disabled':0,'exact_convex':1,'convex_hull_proxy':2,'convex_decomposition':3}
             if mesh_environment not in policies:
                 raise ValueError('explicit mesh_environment required: disabled / exact_convex / convex_hull_proxy / convex_decomposition')
             shape=np.zeros(6,dtype='d')
-            lib.prepare_mesh_target.argtypes=[P,P,ct.c_int,ct.c_int,ct.c_int,P]
-            if lib.prepare_mesh_target(model._address,data._address,instance,len(faces),policies[mesh_environment],shape.ctypes.data):
+            if (os.getenv('TACTILE_MESH_EXACT_IPC')=='1' or os.getenv('TACTILE_MESH_PURE_IPC')=='1'):
+                prepare=lib.prepare_mesh_target_with_topology
+                prepare.argtypes=[P,P,ct.c_int,ct.c_int,ct.c_int,P,P]
+                skin_topology=np.ascontiguousarray(faces,dtype=np.int32)
+                rc=prepare(model._address,data._address,instance,len(faces),policies[mesh_environment],shape.ctypes.data,skin_topology.ctypes.data)
+            else:
+                lib.prepare_mesh_target.argtypes=[P,P,ct.c_int,ct.c_int,ct.c_int,P]
+                rc=lib.prepare_mesh_target(model._address,data._address,instance,len(faces),policies[mesh_environment],shape.ctypes.data)
+            if rc:
                 buf=ct.create_string_buffer(2048)
                 lib.mesh_target_error.argtypes=[P,ct.c_int,P,ct.c_int]
                 lib.mesh_target_error(data._address,instance,buf,len(buf))
@@ -159,7 +218,7 @@ class BoundPad:
                                       decomposition_report_required=mesh_environment=='convex_decomposition',
                                       removed_degenerate=int(info[6]),repaired_faces=int(info[7]),
                                       geometry_source='mjModel compiled original triangles',mesh_scale_applied_twice=False,
-                                      stage='experimental P2-P5 validation',pair_slots=8,face_candidate_capacity=int(info[1]),
+                                      stage='experimental P2-P5 validation',pair_slots=8,face_candidate_capacity=min(256,int(info[1])),candidate_stride=int(info[1]),
                                       candidate_workspace_bytes=len(faces)*int(info[1])*4)
         base=triangle_rule(subdiv) if fr or sphere else np.c_[np.eye(3),np.ones(3)/3]
         order=8*len(base) if kind=='mesh' else 3*len(base)+2*(36+8)+3 if kind=='box' else len(base)*(3 if fr or sphere else 1);nq=order*len(faces);seed=np.ascontiguousarray(seed if seed is not None else np.zeros_like(X),dtype='d');pose=np.ascontiguousarray(pose,dtype='d')
@@ -199,7 +258,21 @@ class BoundPad:
             self.surface_index_gpu=gpu(self.surface_vertex_ids,'i')
             wr=empty(6);self.stream.synchronize()
             lib.bind_pilot.argtypes=[P,P,ct.c_int,ct.POINTER(Layout),ct.POINTER(Tangent),ct.POINTER(Linear),P,ct.c_int,P,P,P,P]
-            if lib.bind_pilot(model._address,data._address,instance,ct.byref(layout),ct.byref(tang),ct.byref(lin),br.data.ptr,len(br),wr.data.ptr,self.stream.ptr,seed.ctypes.data,pose.ctypes.data):raise RuntimeError('native geometry binding')
+            if lib.bind_pilot(model._address,data._address,instance,ct.byref(layout),ct.byref(tang),ct.byref(lin),br.data.ptr,len(br),wr.data.ptr,self.stream.ptr,seed.ctypes.data,pose.ctypes.data):
+                buf=ct.create_string_buffer(2048)
+                lib.mesh_target_error.argtypes=[P,ct.c_int,P,ct.c_int]
+                lib.mesh_target_error(data._address,instance,buf,len(buf))
+                raise ValueError(f"Binding {family}/{kind} to {object_geom_name!r}: {buf.value.decode() or 'check CUDA workspace capacity and solver configuration'}")
+            self.mesh_pure_ipc=kind=='mesh' and os.getenv('TACTILE_MESH_PURE_IPC')=='1'
+            self.verify_solver=self.mesh_pure_ipc or kind=='chain'
+            self.surface_primitive_force_buffer=None
+            if kind=='mesh' and (os.getenv('TACTILE_MESH_EXACT_IPC')=='1' or os.getenv('TACTILE_MESH_PURE_IPC')=='1'):
+                lib.mesh_exact_face_force_pointer.argtypes=[P,ct.c_int]
+                lib.mesh_exact_face_force_pointer.restype=ct.c_ulonglong
+                ptr=int(lib.mesh_exact_face_force_pointer(data._address,instance))
+                if not ptr:raise RuntimeError('missing bound exact IPC force output')
+                owned=cp.cuda.UnownedMemory(ptr,len(faces)*9*8,data)
+                self.surface_primitive_force_buffer=cp.ndarray((len(faces),3,3),dtype='d',memptr=cp.cuda.MemoryPointer(owned,0))
             self.lagged_factor=None
             if fr and os.getenv('TACTILE_LAG_SPD')=='1':
                 symmetric_graph=bool(os.getenv('TACTILE_SYM_GCR'))
@@ -250,7 +323,26 @@ class BoundPad:
                     if lib.bind_sample32(data._address,instance,*ptrs(empty((nsite,3),'f'),empty((nsite,9),'f'))):
                         raise RuntimeError('FP32 sample storage binding failed')
             allslots=np.concatenate([v.ravel() for v in ss]);valid=np.flatnonzero(allslots>=0);indices=valid[np.argsort(allslots[valid],kind='stable')];offset=np.r_[0,np.cumsum(np.bincount(allslots[valid],minlength=len(uniq)))]
-            lib.bind_ordered.argtypes=[P,ct.c_int,P,P,P,P];assert lib.bind_ordered(data._address,instance,*ptrs(gpu(offset,'i'),gpu(indices,'i'),empty((len(T),144),'f'),empty((len(faces),81),'f')))==0
+            if experimental_fbar_stab_alpha != 0.0:
+                alpha = float(experimental_fbar_stab_alpha)
+                if (family!='g1' or kind not in ('plane','mesh') or experimental_prism_fbar
+                        or not np.isfinite(alpha) or alpha <= 0):
+                    raise ValueError('expected G1 six-tet macros and positive finite alpha')
+                lib.bind_fbar_stab.argtypes=[P,ct.c_int,ct.c_double]
+                if lib.bind_fbar_stab(data._address,instance,alpha):
+                    raise RuntimeError('F-bar stabilization binding')
+            if experimental_prism_fbar:
+                if family!='g1' or kind not in ('plane','mesh'):
+                    raise ValueError('prism F-bar requires a G1 plane or static mesh')
+                for prism in T.reshape(-1,12):
+                    if len(np.unique(prism))!=6:
+                        raise ValueError('expected contiguous three-tet prisms')
+                lib.bind_prism_fbar.argtypes=[P,ct.c_int]
+                if lib.bind_prism_fbar(data._address,instance):
+                    raise RuntimeError('prism F-bar binding')
+            lib.bind_ordered.argtypes=[P,ct.c_int,P,P,P,P]
+            if lib.bind_ordered(data._address,instance,*ptrs(gpu(offset,'i'),gpu(indices,'i'),empty((len(T),144),'f'),empty((len(faces),81),'f'))):
+                raise RuntimeError('ordered solver binding failed')
             law=np.load(ROOT/'profiles/g1/chips.npy') if not fr else None
             chips=np.array([[i,j,.5] for j in (-6.,0.,6.) for i in (-6.,0.,6.)]) if fr else law[:,:3]
             source=json.loads((ROOT/'configs'/('fr3_v11_sensor_cal.json' if fr else 'g1_insole_sensor_cal.json')).read_text())
@@ -263,6 +355,7 @@ class BoundPad:
                 if source['chip_gain_phase_enabled'] or source['overall_enabled'] or source['harmonics']!=[1] or not np.array_equal(source['global_mix'],np.eye(3)):raise ValueError('invalid G1 acceptance profile')
                 period,yaw,polar=source['period_mm'],np.deg2rad(source['angle_deg']),int(source['transport']=='R')
                 amps=source['source'];chips=chips.copy();chips[:,2]=source['chip_z_mm']
+            self.polar_rotation='R' if polar else 'F'
             if len(amps)!=6:raise ValueError('expected six source coefficients')
             lib.bind_film_source.argtypes=[P,ct.c_int,ct.c_float,ct.c_float,ct.POINTER(ct.c_float),ct.c_int]
             if lib.bind_film_source(data._address,instance,period,yaw,(ct.c_float*6)(*amps),polar):raise RuntimeError('film source binding')
@@ -271,6 +364,8 @@ class BoundPad:
                 lib.bind_chip_axes.argtypes=[P,ct.c_int,P,ct.c_int];assert lib.bind_chip_axes(data._address,instance,axes.ctypes.data,len(chips))==0
             idx=mat==1;nt=int(sum(idx));n=14*nt;nb=(n+127)//128;self.ready=cp.cuda.Event()
             hv=Hall(nt,*ptrs(gpu(X,'f'),gpu(T[idx],'i'),gpu(g[idx],'f'),gpu(V[idx],'f'),gpu(np.load(ROOT/'profiles/tetra14.npy'),'f'),gpu(chips,'f'),empty(X.shape,'f'),empty((n,3),'f'),empty((n,3),'f'),empty((len(chips),nb,3),'f'),empty((len(chips),nb,3),'f'),empty((len(chips),3),'f'),empty(1,'i')),self.ready.ptr)
+            self.hall_locations,self.hall_chips = (
+                next(v for v in self.memory if v.data.ptr==ptr) for ptr in (hv.locations,hv.sensors))
             lib.bind_hall.argtypes=[P,ct.c_int,ct.POINTER(Hall)];assert lib.bind_hall(data._address,instance,ct.byref(hv))==0
             if not fr and not sphere and os.getenv('TACTILE_HALL_40MM')=='1':
                 rule=np.load(ROOT/'profiles/tetra14.npy')[:,:4]
@@ -290,20 +385,40 @@ class BoundPad:
                 args=ptrs(*(gpu(v,'i') for v in (permutation,starts,lengths,indptr,neighbors)),
                           empty((n,3),'f'),empty((n,3),'f'),empty((len(chips),3),'f'))
                 if lib.bind_local_hall(data._address,instance,len(starts),*args):raise RuntimeError('local Hall geometry')
+                if os.getenv('TACTILE_ORDERED_HALL','1')=='1':
+                    entries=np.argsort(neighbors,kind='stable')
+                    offsets=np.r_[0,np.bincount(neighbors,minlength=len(chips)).cumsum()]
+                    lib.bind_ordered_hall.argtypes=[P,ct.c_int,P,P,P]
+                    if lib.bind_ordered_hall(data._address,instance,*ptrs(empty((len(entries),3),'f'),gpu(offsets,'i'),gpu(entries,'i'))):
+                        raise RuntimeError('invalid Hall tile incidence')
             self.stream.synchronize()
         if box_search is not None:
             if family not in ('fr3','g1') or kind!='box':raise ValueError('box search requires an analytic box pad')
             moving,cache,pruning=box_search
             lib.set_box_search_options.argtypes=[P,ct.c_int,ct.c_int,ct.c_int,ct.c_int]
             if lib.set_box_search_options(data._address,instance,moving,cache,pruning):raise RuntimeError('box search binding')
-        if (linear_solver=="g1_mg4" and family=="g1" and kind in ("plane","box")) or (family=="fr3" and os.getenv("TACTILE_FR3_MG")=="1"):
+        if (linear_solver=="g1_mg4" and family=="g1" and kind in ("plane","box","mesh")) or (family=="fr3" and os.getenv("TACTILE_FR3_MG")=="1"):
             from g1_mg.binding import bind
             self.graph_info=bind(lib,data,self,instance,kind=kind)
         elif linear_solver!="direct":
-            raise ValueError((linear_solver,family,kind))
+            raise ValueError(f"Unsupported linear solver {linear_solver!r} for {family}/{kind}. Use direct, or select g1_mg4 for a G1 plane, box or static mesh.")
 
 class NativePair:
     """Keep mjData and both sets of workspace allocations alive for the callback lifetime."""
+    def jacobian_extrema(self):
+        """FP64 readback on committed states. Never used by Newton or validity gates."""
+        read = self.lib.pilot_jacobian_extrema
+        read.argtypes = [P,ct.c_int,P,ct.c_size_t,P]
+        out = np.empty((len(self.pads),3))
+        for i,pad in enumerate(self.pads):
+            if not hasattr(pad,'jacobian_workspace'):
+                pad.jacobian_workspace = cp.empty(len(pad.T)+3*128,dtype='d')
+            buf = pad.jacobian_workspace
+            if read(self.data._address,i,buf.data.ptr,buf.size,out[i].ctypes.data):
+                raise RuntimeError('failed to read Jacobian diagnostics')
+        return dict(min_J_fp64=out[:,0].tolist(),max_J=out[:,1].tolist(),
+                    macro_ratio_max=out[:,2].tolist())
+
     def __init__(self,lib,model,data,**profile):
         self.lib=lib
         self.model=model
@@ -315,12 +430,14 @@ class NativePair:
                 lib.mj_getPluginConfig.argtypes=[P,ct.c_int,ct.c_char_p]
                 lib.mj_getPluginConfig.restype=ct.c_char_p
                 value=lib.mj_getPluginConfig(model._address,0,b'target')
-                if not value:raise ValueError('missing target geom')
+                if not value:raise ValueError("Set the tactile plugin's target config to a named MuJoCo geom, or pass object_geom_name explicitly.")
                 name=value.decode();profile['object_geom_name']=name
-            geom=model.geom(name)
+            try:geom=model.geom(name)
+            except KeyError as error:
+                raise ValueError(f"Target geom {name!r} is missing from the MuJoCo model. Set object_geom_name to an existing geom name.") from error
             kinds={0:'plane',2:'sphere',3:'capsule',5:'cylinder',6:'box',7:'mesh'}
             kind=kinds.get(int(np.asarray(geom.type).item()))
-            if kind is None:raise ValueError('unsupported MuJoCo target geom type')
+            if kind is None:raise ValueError(f'Target {name!r} has unsupported geom type {geom.type.item()} (hfield/ellipsoid unsupported). Export a closed triangle mesh and bind mjGEOM_MESH.')
             profile['kind']=kind
         options=profile.pop("solver_options",None)
         if options:
@@ -334,9 +451,12 @@ class NativePair:
         if options is not None and profile.get('linear_solver','direct')=='direct':
             profile.setdefault('graph_pool',True)
         if model.nplugin!=2 or model.plugin[0]!=model.plugin[1]:raise ValueError('expected a pair of the same tactile.unified plugin')
+        targets=profile.pop('target_geoms',None)
+        if targets is not None and len(targets)!=2:raise ValueError('one target geom per pad required')
         seeds=profile.pop('seeds')
         try:
             for i,(pose,seed) in enumerate(seeds):
+                if targets is not None:profile['object_geom_name']=targets[i]
                 self.pads.append(BoundPad(lib,model,data,i,pose=pose,seed=seed,**profile))
             if len(self.pads)!=2:raise ValueError('two starting states required')
             lib.set_tactile_residency.argtypes=[P,P,ct.c_int,ct.c_int]
@@ -374,6 +494,10 @@ class NativePair:
                                              'cols':np.r_[col,col+a.nf].astype('i')})
         with a.stream:
             self.batch_lu=lu=DeviceLU(pattern,mtype=3,mview=2,arena=(self.lib,192*1024**2))
+            if a.verify_solver or b.verify_solver:
+                self.lib.tactile_deterministic_solver.argtypes=[P]
+                if self.lib.tactile_deterministic_solver(lu.config):
+                    raise RuntimeError('deterministic pair solver configuration failed')
             # Allocate cuDSS numeric work outside the online captured graph.
             nn=pattern.nf*3
             diagonal=lu.ip[:-1]

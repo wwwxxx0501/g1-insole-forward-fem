@@ -23,6 +23,7 @@ def run(args):
  for file in [ROOT/'configs/default_runtime.json',ROOT/'configs/calibrated_shared_material.json',
               ROOT/'configs/fr3_v11_sensor_cal.json',mesh_path('fr3','online')]+([Path(args.stl)] if args.stl else []):
   provenance['inputs_sha256'][str(file)]=hashlib.sha256(file.read_bytes()).hexdigest()
+ provenance['pure_ipc']=dict(enabled=os.getenv('TACTILE_MESH_PURE_IPC')=='1',c_fv=float(os.getenv('TACTILE_PURE_C_FV','.5')),c_vf=float(os.getenv('TACTILE_PURE_C_VF','.5')),c_ee=float(os.getenv('TACTILE_PURE_C_EE','.35')))
  result={'provenance':provenance,'stage':'P2 prescribed full-3D FEM','backend':args.backend,'complete':False,'rows':[],
          'scope':'prescribed pad positions and fixed rigid target; NOT a successful free grasp or P4 speed acceptance'}
  target_half=np.array([.03125,.00390625,.03125]) if args.fixture=='box' else np.array([.005,.005,.03125])
@@ -201,11 +202,13 @@ def run(args):
     row['PhaseSpan']=stages.tolist()
    result['rows'].append(row)
    if args.save_all or frame in (0,len(depths)-1) or (args.depths_mm and any(abs(depth_mm-x)<1e-10 for x in args.depths_mm)):
+    extra={}
+    if all(getattr(p,'surface_primitive_force_buffer',None) is not None for p in pair.pads):extra['primitive_face_force_N']=[p.surface_primitive_force_buffer.get() for p in pair.pads]
     np.savez_compressed(out/(name+f'_f{frame}.npz'),u=[p.q.get() for p in pair.pads],
         previous=[s[0] for s in history],prior=[s[1] for s in history],anchor=[s[2] for s in history],
-        contact_force=[p.surface_force_buffer.get() for p in pair.pads],
+        contact_force=[np.zeros(p.surface_force_buffer.shape) if getattr(p,'mesh_pure_ipc',False) else p.surface_force_buffer.get() for p in pair.pads],
         pose=[p.pose.get() for p in pair.pads],rule=[p.rule.get() for p in pair.pads],
-        wrench=field[:,:6],Hall_T=field[:,6:],target_half_m=target_half,step_dt_s=model.opt.timestep)
+        wrench=field[:,:6],Hall_T=field[:,6:],target_half_m=target_half,step_dt_s=model.opt.timestep,**extra)
    if not np.isfinite(field).all() or not (trace[:,9]<=opts['max_N']).all() or not (trace[:,10:12]>0).all() or native:
     raise RuntimeError('physical gate failed')
   if args.graph:

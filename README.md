@@ -1,7 +1,13 @@
-# 磁性触觉皮肤统一物理仿真引擎（tactile_sim · v0.3.0）
+# 磁性触觉皮肤统一物理仿真引擎（tactile_sim · v0.3.1）
 
-> **版本说明**：本仓库自 `v0.3.0` 起将原有 G1 双足磁性鞋垫插件与 FR3 双指磁性触觉指垫统一至同一套 **C++17 / CUDA + MuJoCo 4.0.1 原生插件**（`libtactile_sim.so` + `libtactile_mujoco.so`），新增**原始三角面（STL）触觉接触**、**柔性线缆接触**、**G1 斜坡与圆角小台阶受控适配**及 **Python 标准化强化学习环境接口（`FR3TactileEnv` / `G1TactileEnv`）**。  
-> 若需检出历史纯鞋垫 `v0.2.2` 版本，可执行 `git clone --branch v0.2.2 https://github.com/wwwxxx0501/g1-insole-forward-fem.git`（原 `v0.2.2` 标签完整保留）。
+> **版本说明**：本仓库自 `v0.3.0` 起将原有 G1 双足磁性鞋垫插件与 FR3 双指磁性触觉指垫统一至同一套 **C++17 / CUDA + MuJoCo 4.0.1 原生插件**（`libtactile_sim.so` + `libtactile_mujoco.so`）。  
+> **`v0.3.1` 重点更新**（对应内部数值验收里程碑 `v1.0-rc1`）：
+> 1. **Pure IPC 精确原语接触与真实 YCB 扫描网格**：支持真实 3D 扫描网格的点-三角/边-边精确无穿透屏障（`TACTILE_MESH_PURE_IPC=1`），附带 5 件冻结盲测与多物体验证资产；
+> 2. **全栈同二进制逐字节确定性**：FR3 Pure IPC、G1 平地/斜坡与 FR3 柔性线缆（`CapsuleChain`）全栈实现同二进制双跑 `Δqpos = Δforce = ΔHall = 0`；
+> 3. **双垫并行加速（零数值差）**：Pure Mesh 双指/双足并行求解合入主线，FR3 `011_banana` 提速 **1.32×**（均值 `32.07 ms`，`31.2 step/s`）、`004_sugar_box` 提速 **1.27×**（均值 `39.35 ms`，`25.4 step/s`），24/24 对照逐字节一致；
+> 4. **磁学大变形护栏与独立复现闭环**：新增 G1 单足位移 `> 8 mm` 自动回退全域偶极积分护栏（D2）、`CTest 16/16` + `pytest 96/96` 全绿、独立清洁目录复现脚本 `tools/reproduce_delivery.sh`，并在 [docs/CAPABILITY_MATRIX_V1.md](docs/CAPABILITY_MATRIX_V1.md) 中逐工况明码披露已验证范围与边界。
+>
+> 若需检出历史版本，可执行 `git clone --branch v0.3.0` 或 `git clone --branch v0.2.2 https://github.com/wwwxxx0501/g1-insole-forward-fem.git`（历史标签完整保留）。
 
 ---
 
@@ -43,8 +49,9 @@ pip install -r requirements.txt
 # 默认针对本机 GPU 架构（native）；跨机编译可用 CUDAARCHS=86 等显式指定
 bash apps/build.sh
 
-# 3. 运行 C++ / CUDA 工程回归单测（期望 11/11 全绿）
+# 3. 运行 C++ / CUDA 工程回归单测（期望 16/16 全绿）与 Python 测试套件（96 项）
 apps/tactile test
+pytest -q
 
 # 4. 跑通 3 个开箱示例（原始 STL 压入、G1 ONNX 行走、标准化 Python Env 接口）
 export TACTILE_EXPERIMENTAL_MESH=1
@@ -98,7 +105,9 @@ PYTHONPATH="$PWD/adapters/python:$PYTHONPATH" python tests/test_tactile_env.py
 | **导入自定义 `.stl` 物体** | [自定义物体STL接入指南.md](自定义物体STL接入指南.md) | 网格水密质检、触觉原三角 `0/0` + CoACD 碰撞 `4/8` 双轨分离、`examples/fr3_my_stl.py` 与 `stl_conformance.py` |
 | **接入 G1 自定义 ONNX 策略与地形** | [G1双脚行走与地形适配.md](G1双脚行走与地形适配.md) | 替换 29-DOF 行走策略、`compact_Z4B_diagfix` 网格选型、斜坡与 `2/5/10 mm` 圆角小台阶夹具复现 |
 | **更换硅胶材料、磁膜与 Hall 阵列** | [自定义材料与传感器指南.md](自定义材料与传感器指南.md) | 修改 `calibrated_shared_material.json`、磁膜参数、自定义芯片坐标/体网格及 CPU FP64 独立复核 |
-| **核对全量能力边界与测试口径** | [docs/CAPABILITY_MATRIX.md](docs/CAPABILITY_MATRIX.md) | 逐形状/逐地形的已验证范围、速度三列口径与当前边界 |
+| **核对 `v0.3.1` 全量能力边界与实测口径** | [docs/CAPABILITY_MATRIX_V1.md](docs/CAPABILITY_MATRIX_V1.md) | 逐工况通过/失败/未测/超范围裁决、P50/P99/均值/最慢帧与已知边界 |
+| **外部接入与复现说明** | [docs/EXTERNAL_IMPORT_GUIDE.md](docs/EXTERNAL_IMPORT_GUIDE.md) | `tools/reproduce_delivery.sh` 干净目录复现步骤、环境依赖与接口约定 |
+| **历史 `v0.3.0` 能力边界矩阵（封存参考）** | [docs/CAPABILITY_MATRIX.md](docs/CAPABILITY_MATRIX.md) | 早期形状/地形回归基线对照 |
 
 ---
 
@@ -115,16 +124,20 @@ PYTHONPATH="$PWD/adapters/python:$PYTHONPATH" python tests/test_tactile_env.py
 ├── examples/            # 20 行开箱示例 (fr3_my_stl.py, g1_my_policy.py)
 ├── profiles/            # FR3 / G1 四面体体网格与 Hall 芯片坐标
 ├── scenes/              # FR3 与 G1 MuJoCo 场景资产、策略配置
-├── tests/               # CTest 11 项原生单测、基础 STL 夹具与 Env 契约测试
-└── tools/               # 环境激活脚本 (env.sh) 与几何/验证工具
+├── tests/               # CTest 16 项原生单测、96 项 pytest 回归与 Env 契约测试
+└── tools/               # 环境激活脚本 (env.sh)、clean-room 复现脚本 (reproduce_delivery.sh) 与几何/验证工具
 ```
 
 ---
 
-## 七、当前已知边界与后续路线
+## 七、当前已知边界与后续路线（`v0.3.1`）
 
-- **当前认证范围**：已验证单目标刚体接触（每垫 1 个目标）、FR3 TOP 触觉面、`r = 0.5 mm` 圆角棱、以及上述受控与自由任务。**全部验证属于纯物理仿真与独立 CPU FP64 数学一致性范围，不构成真机 Sim-to-Real 精度承诺**（真实传感器有限敏感体积、温漂、迟滞、安装重复性及物体磁干扰需结合实机样件标定）。
+- **数值验收范围（已证实）**：
+  - **FR3 抓取**：有效验证域限于投影夹持宽度 `≤ 62 mm`、非铁磁、常规质量的刚体（5 件冻结盲测标称 `3/5`、全扰动 `13/25`：`012_strawberry` `5/5`、`018_plum` `5/5`、`009_gelatin_box` `3/5`；`026_sponge` 6.2 g 超轻件与 `065-b_cups` 薄壁开口件 `0/5`）。
+  - **G1 双足行走**：平地 `Plane` 通道 `5,000 × 3` 步逐字节一致（均值 `90.58 ms`，RTX 3060 单环境 `graph_only` 理论上限约 `15.8 step/s`，不承诺单卡 3060 单环境 `≥ 20 step/s`）；`±1°` 斜坡三臂 `6/6` 完成 `1,500` 步；`±3°` 陡坡与 `3 mm` 台阶当前未通过/暂缓；G1 MPS 与显式 `DUAL_PAD=1` 多进程尚未认证。
+  - **柔性线缆（实验性）**：`box=7` 全段 `5.8 s`（`11,600` 步）双跑逐字节一致、CPU 复算 `10/10`，但严格绕柱保角与 `15 mm` 净距任务门尚未通过。
+- **实物精度声明**：**全部验收属于纯物理仿真与独立 CPU FP64 数学一致性范围，真机实物精度目前标注“未定”**（尚未完成独立硬件台架 V01–V04 全项认证；现有同装配单鞋垫 222 点 R6.2 球压回顾性交叉验证显示法向力相对 L2 约 `4.6%–6.4%`、物理谐波磁模型约 `26.4%`）。详细数据与边界见 [docs/CAPABILITY_MATRIX_V1.md](docs/CAPABILITY_MATRIX_V1.md)。
 - **持续演进方向**：
-  1. 在现有 CUDA Graph 求解器内引入严格保守的精确原语（点-三角 / 边-边）补充屏障，进一步覆盖高曲率锐棱真实 3D 扫描物体与 `r = 0` 直角锐边；
-  2. 新增 `Kind::Heightfield` 高度场接口以原生支持复杂起伏地面与连续楼梯，并扩展多目标同步接触（如物体 + 桌面同时接触触觉垫）；
-  3. 进一步压低 G1 高冲击落地帧的图退出尖刺（P99），推动双足仿真稳态持续向 30+ FPS 逼近。
+  1. 开展独立硬件台架标定与验证（V01–V04：多压头/切向滑移、空载绝对磁场反演与第二样件、时间同步与重复拆装、真机抓取/分脚测力台步行对照）；
+  2. 推进 G1 陡坡（`±3°`）、`Heightfield` 起伏地形与多目标同步接触支持；
+  3. 融合 F-bar 表面体积稳定项并优化 CUDA Graph 尾部尖刺，持续提升单卡与多环境并行吞吐。

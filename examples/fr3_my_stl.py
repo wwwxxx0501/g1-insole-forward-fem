@@ -30,7 +30,7 @@ def main():
  from types import SimpleNamespace
  o=SimpleNamespace(backend='mesh',fixture=a.fixture,production_flags=False,tolerance=1e-6,
   sharp_box=True,save_all=False,slide_mm=0.,stl=str(a.stl.resolve()),stl_scale=a.scale,
-  environment='disabled',case='flat',subdiv=7,graph=1,precision='clean64',
+  environment='disabled',case='flat',subdiv=7,graph=0 if os.getenv('TACTILE_MESH_PURE_IPC')=='1' else 1,precision='clean64',
   output=str(a.output),steps=3,depths_mm=a.depths_mm,target_half_mm=half)
  code=run(o)
  # Saved states contain contact forces and rule/area definitions for pressure postprocessing.
@@ -45,6 +45,7 @@ def main():
  for statefile in a.output.glob('mesh_static_f[0-9]*.npz'):
   with np.load(statefile) as z:
    u=z['u'];forces=z['contact_force'].reshape(2,len(faces),-1,3).sum(2);points=X[None]+u
+   if 'primitive_face_force_N' in z:forces=z['primitive_face_force_N'].sum(2) if os.getenv('TACTILE_MESH_PURE_IPC')=='1' else forces+z['primitive_face_force_N'].sum(2)
    tri=points[:,faces];cross=np.cross(tri[:,:,1]-tri[:,:,0],tri[:,:,2]-tri[:,:,0]);area=.5*np.linalg.norm(cross,axis=2)
    normal=cross/np.maximum(2*area[:,:,None],1e-30);normal*=np.where(normal[:,:,2:3]<0,-1.,1.)
    pressure=np.maximum(0.,-np.sum(forces*normal,axis=2))/np.maximum(area,1e-30)*1000

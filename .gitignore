@@ -12,3 +12,5 @@ __pycache__/
 /scenes/**/__pycache__/
 
 /assets/ycb/raw/
+
+source_final/

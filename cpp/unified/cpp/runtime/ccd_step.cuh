@@ -51,6 +51,7 @@ __device__ inline bool positive_sweep(Shape shape,V* p,const V* delta,double t,i
  if(shape.kind==Mesh && face>=0){
   const auto* c=reinterpret_cast<const mesh::DeviceContext*>(static_cast<unsigned long long>(shape.half));
   if(mesh::cached_sweep_lower(c,face,p)>0.)return true;
+  if(mesh::cached_sweep_candidates_lower(c,face,p,6,true)>0.)return true;
  }
  if(shape.kind==Box){
   double b=fast_box_bound(shape,p);
@@ -123,6 +124,55 @@ __global__ void face_roots(Layout a,const double* trial,double* alpha,const doub
   for(int i=0;i<22;++i){double t=.5*(lo+hi);if(positive_sweep(shape,p,delta,t,f))lo=t;else hi=t;}
   limit(alpha,lo);
  }
+}
+// For a ball-contained sweep, distribute exact triangle certificates across
+// lanes instead of repeating the whole candidate list for every time probe.
+// distances>0 is the caller's independent exterior proof at the frozen t=0.
+__device__ bool mesh_local_roots(Layout a,int f,V* p,const V* dx,double hi,double* alpha,const double* distances){
+ const int lane=threadIdx.x;const auto*c=reinterpret_cast<const mesh::DeviceContext*>(static_cast<unsigned long long>(a.shape[1]));
+ mesh::Vec points[6];for(int j=0;j<3;j++)for(int k=0;k<3;k++){points[j][k]=p[j][k];points[j+3][k]=p[j][k]+hi*dx[j][k];}
+ int covered=0;
+ if(!lane && c && f<c->face_count && distances && distances[f]>0.){const auto&b=c->faces[f];covered=b.count>=0 && b.count<=c->candidate_capacity && mesh::candidate_ball_contains(b,points,6);}
+ covered=__shfl_sync(~0u,covered,0);if(!covered)return false;
+ double hit=INFINITY;const auto&b=c->faces[f];
+ for(int k=lane;k<b.count;k+=32){int tid=c->candidates[size_t(f)*c->candidate_capacity+k];
+  if(tid<0||tid>=c->mesh.nf){hit=0.;continue;}auto t=c->mesh.triangles[tid];mesh::Vec tri[3]={c->mesh.vertices[t.v[0]],c->mesh.vertices[t.v[1]],c->mesh.vertices[t.v[2]]};
+  for(int j=0;j<3;j++)for(int d=0;d<3;d++)points[j+3][d]=p[j][d]+hi*dx[j][d];
+  auto gap=mesh::hull_triangle(points,6,tri,96,1.e-300,true);if(gap.valid&&gap.lower>0.)continue;
+  double lo=0.,upper=hi;
+  for(int bit=0;bit<22;bit++){double x=.5*(lo+upper);for(int j=0;j<3;j++)for(int d=0;d<3;d++)points[j+3][d]=p[j][d]+x*dx[j][d];auto g=mesh::hull_triangle(points,6,tri,96,1.e-300,true);if(g.valid&&g.lower>0.)lo=x;else upper=x;}
+  hit=fmin(hit,lo);
+ }
+ for(int offset=16;offset;offset/=2)hit=fmin(hit,__shfl_down_sync(~0u,hit,offset));
+ if(!lane&&hit<INFINITY)limit(alpha,hit);return true;
+}
+// Mesh sweeps: complete local candidates first, BVH only on an unproved query.
+__global__ void mesh_roots(Layout a,const double* trial,double* alpha,const double* distances){
+ int f=blockIdx.x,lane=threadIdx.x;if(f>=a.nface)return;
+ if(interval_face_limit(a,f,alpha)||beyond_trial(a,f,trial,distances))return;
+ Shape shape{Mesh,a.shape[0],a.shape[1],a.shape[2],{{a.shape[3],a.shape[4],a.shape[5]}}};V p[6],dx[3];
+ for(int j=0;j<3;j++){int node=a.tri[3*f+j];V x{},d{};for(int k=0;k<3;k++){x[k]=a.X[3*node+k]+a.u[3*node+k];d[k]=trial[3*node+k]-a.u[3*node+k];}p[j]=link_local(a.pose,x);dx[j]=link_vector(a.pose,d);}
+ // Pure IPC solves each face on its own interval. A concurrent minimum
+ // is an output only: clipping a 22-bit search changes its rounding grid.
+ double hi=1.;
+ if(!a.mesh_pure_ipc){
+  if(!lane)hi=fmin(1.,1.25*__longlong_as_double(atomicAdd((unsigned long long*)alpha,0ULL)));
+  hi=__shfl_sync(~0u,hi,0);
+ }
+ if(mesh_local_roots(a,f,p,dx,hi,alpha,distances))return;
+ int done=0;if(!lane)done=positive_sweep(shape,p,dx,hi,f);if(__shfl_sync(~0u,done,0))return;
+ double lo=0.;
+ for(int b=0;b<22;b+=5){
+  if(!a.mesh_pure_ipc){
+   double bound=1.;
+   if(!lane)bound=fmin(1.,1.25*__longlong_as_double(atomicAdd((unsigned long long*)alpha,0ULL)));
+   bound=__shfl_sync(~0u,bound,0);
+   if(bound<=lo)return;
+   hi=fmin(hi,bound);
+  }
+  if(mesh_local_roots(a,f,p,dx,hi,alpha,distances))return;
+  int div=b==20?4:32;double step=(hi-lo)/div;bool safe=lane<div-1 && positive_sweep(shape,p,dx,lo+(lane+1)*step,f);int run=__ffs(~__ballot_sync(~0u,safe))-1;lo+=step*run;hi=lo+step;}
+ if(!lane)limit(alpha,lo);
 }
 // Each face gets one warp. Prefixes are nested swept convex hulls.
 __global__ void box_roots(Layout a,const double* trial,double* alpha,const double* distances){
@@ -299,15 +349,16 @@ inline void contact(Layout a,const double* full_trial,double* alpha,cudaStream_t
   else chain_roots<false><<<a.nface,32,0,s>>>(a,full_trial,alpha,distances);
  }
  else if(a.kind==Box && std::getenv("TACTILE_BOX_WARP"))box_roots<<<a.nface,32,0,s>>>(a,full_trial,alpha,distances);
+ else if(a.kind==Mesh)mesh_roots<<<a.nface,32,0,s>>>(a,full_trial,alpha,distances);
  else if(a.kind==Plane && a.surface_count)plane_roots<<<(a.surface_count+127)/128,128,0,s>>>(a,full_trial,alpha);
  else face_roots<<<(a.nface+63)/64,64,0,s>>>(a,full_trial,alpha,distances);
 }
-inline void evaluate(Layout a,const double* full_trial,double* alpha,cudaStream_t s){
+inline void evaluate(Layout a,const double* full_trial,double* alpha,cudaStream_t s,const double* distances=nullptr){
  clear<<<1,1,0,s>>>(alpha);
  if(a.ccd_tet_safe)ccd_interval32::tetrahedra<<<(a.nt+127)/128,128,0,s>>>(a,full_trial,a.ccd_tet_safe);
  if(a.ccd_counts)ccd_interval32::count_tetrahedra<<<(a.nt+127)/128,128,0,s>>>(a);
  tet_roots<<<(a.nt+127)/128,128,0,s>>>(a,full_trial,alpha);
- contact(a,full_trial,alpha,s);
+ contact(a,full_trial,alpha,s,distances);
 }
 
 }

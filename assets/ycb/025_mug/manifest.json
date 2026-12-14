@@ -1,0 +1,87 @@
+{
+  "name": "025_mug",
+  "source_kind": "synthetic_equivalent",
+  "raw_YCB_scan": false,
+  "fallback_reason": "Official scan invalid self-intersection; bounded repair still nonmanifold after compiled-MuJoCo import",
+  "width_within_62mm": true,
+  "grip_width_mm": 9.3131,
+  "source_note": "Generated simplified equivalent; cup overall bbox explicitly matches scanned source dimensions; published nominal assigned mass; NO claim of raw YCB shape fidelity.",
+  "nominal_source": "https://publications.ri.cmu.edu/storage/publications/pub_files/2015/8/ycb_journal_v26.pdf",
+  "mesh_file": "original.stl",
+  "mesh_scale": 0.001,
+  "mass_kg": 0.118,
+  "mass_scope": "published nominal assigned mass, not a new weighing",
+  "volume_mm3": 101998.89765087677,
+  "inertial_pos_m": [
+    0.0026007276492020425,
+    2.6645352591003758e-18,
+    -0.008294589463358893
+  ],
+  "fullinertia_kg_m2": [
+    0.00017914910481686076,
+    0.00018688187801204424,
+    0.0002070909479558409,
+    -0.0,
+    -2.545492242424209e-06,
+    1.2604098535987407e-14
+  ],
+  "grasp_center_mm": [
+    68.4246037735849,
+    0.0,
+    0.0
+  ],
+  "grip_half_mm": [
+    72.83909433962263,
+    4.65655,
+    40.6515
+  ],
+  "initial_clamp_N": 6,
+  "faces": 5088,
+  "watertight": true,
+  "winding_consistent": true,
+  "hausdorff_mm": 0,
+  "hausdorff_scope": "identity to the generated original; NO decimation and NO raw-scan equivalence claim",
+  "coacd_parts": [
+    "coll_00.stl",
+    "coll_01.stl",
+    "coll_02.stl",
+    "coll_03.stl",
+    "coll_04.stl",
+    "coll_05.stl",
+    "coll_06.stl",
+    "coll_07.stl",
+    "coll_08.stl",
+    "coll_09.stl",
+    "coll_10.stl",
+    "coll_11.stl",
+    "coll_12.stl",
+    "coll_13.stl",
+    "coll_14.stl"
+  ],
+  "script_sha256": "b473d7a0372854130fce226fc7b763fe45e293f6250ea81348e156ade2cb8571",
+  "mesh_sha256": "cbd30d6709a357b34c9e56e6d9fe6ced1f78f0e6c9d403fe9ed8aec66b34e0e0",
+  "coacd_seconds": 2.8901903810328804,
+  "mouth_probe_original_hit_z_mm": [
+    -36.68549999999999,
+    -40.6515
+  ],
+  "mouth_open_original": true,
+  "sha256": {
+    "original.stl": "cbd30d6709a357b34c9e56e6d9fe6ced1f78f0e6c9d403fe9ed8aec66b34e0e0",
+    "coll_00.stl": "d269a5d17218c4ab3727e7b39acf0d2ed79b14c066328533d51ae5087d01972c",
+    "coll_01.stl": "ccf45d75a31c270a4f297f5afa1ae3b70bd57e2d13739d97f0be993b1cb30989",
+    "coll_02.stl": "8299477f433720ccdbd079fbbe7cee79deb9883aba706d7a01aef0b7461f4263",
+    "coll_03.stl": "6fcd050482cc96b80a9c6a655cf5b1ee241f32dcf2bba3fe5cc004e6333336ec",
+    "coll_04.stl": "95f313db711ae60dcfb723f43669da6c74378ecba0daded9e5c78ef314dea820",
+    "coll_05.stl": "7b14c0c35ae4d8e5805e37c9d294473da1a6d2d092af665602e4c18599cfff52",
+    "coll_06.stl": "fa5495f1bd70e3c7d90eeea9c45270634c8d0212146489203518ee809c71a6e7",
+    "coll_07.stl": "f795f293a7ec67f1f144ed3c7e1f1370a4b0079512559a99626735e07417d36a",
+    "coll_08.stl": "3da4214158de180b0960a4bd68cb9d6530000fc0b681000d768e6f92335d096c",
+    "coll_09.stl": "09f31500a092fb1879ae898ca2ca18277e90fc3c7a85849def3ac505e1bd431e",
+    "coll_10.stl": "14f0c1342d2684c85a4354021bae13f0d1f3717f50f82089849f8ed3132ecf5a",
+    "coll_11.stl": "c43bd1aba83e28a334a030e67b923c5d90f845af92d1abbeaa2aa6cc014ab6c3",
+    "coll_12.stl": "66041244f5768d75a4be944864dfb87959075ecfbb42ebe8629f6a2a3e5f6092",
+    "coll_13.stl": "2a19d27d057265216b00786b71c7d2f70e0366c4828cfa89625f29be788447fb",
+    "coll_14.stl": "d6d36f00006bb395bfc4bb7ccdf144fe86f337acdd2bb06d91f3f54e5278e645"
+  }
+}

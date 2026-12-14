@@ -1,0 +1,40 @@
+{
+  "name": "same_sphere_R21p35",
+  "source_kind": "procedural_icosphere_not_YCB_scan",
+  "raw_YCB_scan": false,
+  "mesh_file": "original.stl",
+  "mesh_scale": 0.001,
+  "mass_kg": 0.046,
+  "faces": 5120,
+  "grasp_center_mm": [
+    0,
+    0,
+    0
+  ],
+  "grip_half_mm": [
+    21.35,
+    21.35,
+    21.35
+  ],
+  "width_within_62mm": true,
+  "grip_width_mm": 42.7,
+  "initial_clamp_N": 3,
+  "coacd_parts": [
+    "coll_00.stl"
+  ],
+  "volume_mm3": 40676.426899496815,
+  "inertial_pos_m": [
+    4.440892098500626e-19,
+    -8.326672684688674e-20,
+    4.440892098500626e-19
+  ],
+  "fullinertia_kg_m2": [
+    8.375049213773809e-06,
+    8.37504921377381e-06,
+    8.375049213773809e-06,
+    -6.171155060142055e-24,
+    3.291282698742429e-23,
+    8.228206746856074e-23
+  ],
+  "environment_scope": "one exact convex source part; FEM original triangles unchanged"
+}

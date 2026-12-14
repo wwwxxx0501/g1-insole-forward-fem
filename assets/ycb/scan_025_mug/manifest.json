@@ -1,0 +1,127 @@
+{
+  "name": "025_mug",
+  "source_kind": "official_YCB_google_16k",
+  "raw_YCB_scan": true,
+  "source_url": "https://ycb-benchmarks.s3.amazonaws.com/data/google/025_mug_google_16k.tgz",
+  "mesh_file": "original.stl",
+  "mesh_scale": 0.001,
+  "mass_kg": 0.118,
+  "mass_scope": "published nominal YCB assigned mass, not a new weighing",
+  "nominal_source": "https://publications.ri.cmu.edu/storage/publications/pub_files/2015/8/ycb_journal_v26.pdf",
+  "volume_mm3": 138120.94890324865,
+  "inertial_pos_m": [
+    -0.010001605857650316,
+    -0.0007665381872421717,
+    -0.01322064757502029
+  ],
+  "fullinertia_kg_m2": [
+    0.00010169030139809607,
+    0.00011557934807268453,
+    0.0001472921464050544,
+    6.428495310229439e-07,
+    -2.903009607767607e-06,
+    -2.510019057101994e-06
+  ],
+  "grasp_center_mm": [
+    53.85700061917305,
+    -3.3400002866983414,
+    -0.1194996084086597
+  ],
+  "grip_half_mm": [
+    58.49200114607811,
+    6.834500469267368,
+    40.65149958478287
+  ],
+  "global_bbox_extent_mm": [
+    116.98400229215622,
+    93.13100017607212,
+    81.30299916956574
+  ],
+  "grip_width_scope": "original vertex bounds in selected 20.2mm pad x/z footprint",
+  "grip_width_mm": 13.669000938534737,
+  "width_within_62mm": true,
+  "initial_clamp_N": 6,
+  "faces": 16372,
+  "watertight": true,
+  "repair_removed_patch_diameter_mm": [
+    0.1510035308905078,
+    0.14424215095506776,
+    0.15224271262434014
+  ],
+  "hausdorff_certificate": {
+    "forward": {
+      "passed": false,
+      "reason": "bounded certificate memory cap",
+      "depth": 4
+    },
+    "reverse": {
+      "passed": false,
+      "reason": "bounded certificate memory cap",
+      "depth": 4
+    }
+  },
+  "reduced_and_repair_gate_passed": false,
+  "face_budget_passed": false,
+  "coacd_parts": [
+    "coll_00.stl",
+    "coll_01.stl",
+    "coll_02.stl",
+    "coll_03.stl",
+    "coll_04.stl",
+    "coll_05.stl",
+    "coll_06.stl",
+    "coll_07.stl",
+    "coll_08.stl",
+    "coll_09.stl",
+    "coll_10.stl",
+    "coll_11.stl",
+    "coll_12.stl",
+    "coll_13.stl",
+    "coll_14.stl",
+    "coll_15.stl",
+    "coll_16.stl",
+    "coll_17.stl",
+    "coll_18.stl",
+    "coll_19.stl",
+    "coll_20.stl",
+    "coll_21.stl",
+    "coll_22.stl",
+    "coll_23.stl"
+  ],
+  "preparation_note": "If reduction certificate fails, original repaired surface retained; face-budget gate honestly UNPASSED",
+  "script_sha256": "777ccbba89c6b6933aa6d998f44dd5288ee0ce21d187f940a9421bb35e9f3d8b",
+  "input_sha256": "0372292ea626695a7a1cfe9b98ebd1fac89dc2ac8542eeb839d97d7e928a1082",
+  "mouth_probe_original_hit_z_mm": [
+    -37.363538303714535,
+    -38.648911456303466
+  ],
+  "mouth_open_original": true,
+  "sha256": {
+    "coll_22.stl": "667b2f9ee3747b7dc52905628cd60c50bab1c25fb5f8e8b1a0c17968828e5a72",
+    "coll_09.stl": "20518a46c13166100f9114c8649dd93ad39cbf91d7d32d32c165ca5fe2abf0d1",
+    "coll_05.stl": "91fcafe316387f45307c469066b9842ca787328ff1fbb650fada04481f027eb5",
+    "original.stl": "8f838b6342284d7d971ff27076a5f19345f36bce9a717080f17bb136778a74b1",
+    "repaired_original.stl": "8f838b6342284d7d971ff27076a5f19345f36bce9a717080f17bb136778a74b1",
+    "coll_04.stl": "843e27f12273a7ef8dc0d783bf5fd2f66d7b2c4a287d60df7bad99f2f7154c02",
+    "coll_12.stl": "0111a505021bf44175f59c7985380f9d898b93e57f076042381d20856184e432",
+    "coll_19.stl": "e428640adcebc5e5761a892452e43f057508393aac01db9baca668e9191edbe0",
+    "coll_23.stl": "51f032ddcf507c0af94dfd932f3612b65f328804970ad596fae7649fda710460",
+    "coll_02.stl": "3ebb4cb762613af752bd76546b3d030be09378dfbec5f4038504972285b81725",
+    "coll_15.stl": "dd510c8aa9dc787b034b32ba7f73a1c2997351ff0cf546d40860e4ca8b09c4c1",
+    "coll_17.stl": "05a07af258bf47b8f376b1da49649dfb17ed426eafc6603475a571c95ef9eb31",
+    "coll_06.stl": "0c0ba6803a9848377c28c69bb44c027f8f314e53d64096f5625c9d6410995c95",
+    "coll_07.stl": "7a623697a2af007bdd4505a53f6118e8675246cd19d08a2f342e22ed2039acb7",
+    "coll_18.stl": "e81e5fc1a00ab574f16a4c8a12fdcad27a037b53cfff70395093ae743ce4d260",
+    "coll_16.stl": "4ca0e88f234a91cf2ffbd71f85010d58458cf3d84ffc883f79d2c93fab7f9e97",
+    "coll_20.stl": "65ad8fb3696bd17fcbced9f6be4570f9e1d27e94aff67c5c375d61aae75f9182",
+    "coll_01.stl": "0c1b1287d6c249422e4e59f05233c877d560e0f43af34220dd369cf8d0986d99",
+    "coll_00.stl": "3645e4ee622cca4c5b8c4f06c099823e638f6eb539b324f557ff4577ce71b1d6",
+    "coll_21.stl": "87c11df6e4f07a6662a9a1a1a395837923b2a42f4cf357f88ee8facaf5e65c8a",
+    "coll_10.stl": "229e55800587dd532f12f4bc5f98226de806d9a070de049fc261bf8ffcae1753",
+    "coll_03.stl": "8467a0ba28150f149c5fde002b96522c82bc1c4b82c6ade2afa6fa5f4724ecbf",
+    "coll_11.stl": "7e3a654a2363058ec9bd10547d3774f10416636ef74d5b3db6994a1d2f0faea5",
+    "coll_13.stl": "fe7f21c82845b5139d9302a97e73cef026df910b8fa78b7fb29f6f370c2eef33",
+    "coll_14.stl": "8ab399788e3bb5d7942699fbe176ac3c69d057bfb951f99730bc7284c180fe6a",
+    "coll_08.stl": "9c835103feb46b0d10006108bc012114d8d936056a2e7722e9193c7de48de4b0"
+  }
+}

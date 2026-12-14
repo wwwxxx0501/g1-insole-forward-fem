@@ -33,7 +33,7 @@ def main(a):
   dest=out/case['id'];dest.mkdir(exist_ok=True)
   asset=ROOT/case['asset']
   if case.get('from'):shutil.copy2(ROOT/cfg['cases'][0]['asset'],asset)
-  common=['--fixture',case['shape'],'--depths-mm',.1,.3,.5,1.,'--tolerance',1e-6,'--subdiv',7,'--graph',1,'--precision','clean64']
+  common=['--fixture',case['shape'],'--depths-mm',.1,.3,.5,1.,'--tolerance',1e-6,'--subdiv',7,'--graph',0 if os.getenv('TACTILE_MESH_PURE_IPC')=='1' else 1,'--precision','clean64']
   if case.get('example'):
    args=['examples/fr3_my_stl.py','--stl',asset,'--depths-mm',.1,.3,.5,1.,'--output',dest]
   else:args=['apps/verify_mesh_target.py','mesh','--stl',asset,'--sharp-box','--output',dest,*common]

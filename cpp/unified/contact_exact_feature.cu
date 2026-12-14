@@ -1,3 +1,6 @@
+#include "cpp/contact/mesh_pure_ipc.cuh"
+#include <cstdio>
+#include <climits>
 #include "cpp/runtime/assembly_layout.cuh"
 #include "cpp/contact/primitives.cuh"
 #include "cpp/contact/friction_potential.cuh"
@@ -9,6 +12,8 @@
 #include "cpp/contact/box_feature_gap.cuh"
 #include "cpp/contact/sample32.cuh"
 #include "cpp/contact/mesh_context.cuh"
+#include "cpp/contact/mesh_exact_eval.cuh"
+#include "cpp/contact/mesh_exact_first.cuh"
 using namespace tactile;
 // Geometry and the independent equilibrium witness retain their certification
 // precision. Every derivative used as a search direction is formed in FP32.
@@ -151,19 +156,30 @@ __device__ void evaluate_sample(int k,int nq,int order,const int* tri,const doub
 
 // Static material quadrature; independent target features occupy separate
 // slots. One complete candidate list is built per skin face, never per sample.
+constexpr int MeshListOverflow = 3;
+__device__ inline void latch_capacity(const tactile::mesh::DeviceContext* c,int face,int reason){
+ if(c->first_overflow)atomicMin(c->first_overflow,(static_cast<unsigned long long>(face)<<8)|reason);
+}
 extern "C" __global__ void mesh_build_caches(Layout a){
  using namespace tactile::mesh;
  int face=blockIdx.x*blockDim.x+threadIdx.x;if(face>=a.nface)return;
  auto* context=reinterpret_cast<DeviceContext*>(static_cast<unsigned long long>(a.shape[1]));
+ if(face==0 && context->pure_large_count)*context->pure_large_count=0;
   Vec posed[3]{};
   for(int c=0;c<3;++c){
    int node=a.tri[3*face+c];
    for(int j=0;j<3;++j)for(int axis=0;axis<3;++axis)
     posed[c][j]+=a.pose[3*j+axis]*(a.X[3*node+axis]+a.u[3*node+axis]-a.pose[9+axis]);
   }
-  auto cached=build_face_cache(context->mesh,posed,a.dh_mm,context->candidates+size_t(face)*context->candidate_capacity,context->candidate_capacity,context->faces+face);
+  auto cached=build_face_cache(context->mesh,posed,a.dh_mm,context->candidates+size_t(face)*context->candidate_capacity,min(context->candidate_capacity,FaceCandidates),context->faces+face);
+  if(cached.overflow)latch_capacity(context,face,2);
+  // A rejected line-search trial must not clear a contact-list overflow.
+  if(!context->pure_ipc && context->failure[face]==MeshListOverflow){
+   cached.valid=false;
+   cached.overflow=true;
+  }
   context->faces[face]=cached;
-  context->failure[face]=cached.valid?0:1;
+  context->failure[face]=cached.overflow && !context->pure_ipc?MeshListOverflow:(cached.valid?0:1);
 
 }
 extern "C" __global__ void mesh_samples_certified(Layout a,const double* frozen){
@@ -190,7 +206,7 @@ extern "C" __global__ void mesh_samples_certified(Layout a,const double* frozen)
    contact_pairs(context->mesh,point,context->candidates+size_t(face)*context->candidate_capacity,cached.count,cached.dh,contacts,PairSlots):
    cached_pairs(context->mesh,cached,context->candidates+size_t(face)*context->candidate_capacity,point,contacts,PairSlots);
   if(!pairs.valid)atomicExch(context->failure+face,2);
-  atomicAdd(&pair_total,pairs.count);atomicMax(&pair_max,pairs.count);if(pairs.overflow)atomicAdd(&pair_overflow,1);
+  atomicAdd(&pair_total,pairs.count);atomicMax(&pair_max,pairs.count);if(pairs.overflow){latch_capacity(context,face,1);atomicAdd(&pair_overflow,1);}
   for(int slot=0;slot<PairSlots;++slot){
    int k=first+slot;tactile::Jet gap{};
    if(!pairs.valid){gap.d=-INFINITY;}
@@ -212,7 +228,9 @@ extern "C" __global__ void mesh_samples_certified(Layout a,const double* frozen)
    if(a.hessian32)for(int j=0;j<9;++j)a.hessian32[9*k+j]=float(a.hessian[9*k+j]);
   }
  }
- __syncthreads();if(!threadIdx.x){context->pair_stats[3*face]=pair_total;context->pair_stats[3*face+1]=pair_max;context->pair_stats[3*face+2]=pair_overflow;}
+ __syncthreads();if(!threadIdx.x){context->pair_stats[3*face]=pair_total;context->pair_stats[3*face+1]=pair_max;context->pair_stats[3*face+2]=pair_overflow;
+  if(pair_overflow && !context->pure_ipc)context->failure[face]=MeshListOverflow;
+ }
 }
 struct FaceKinematics32 {float point[9],previous[9],anchor[9];};
 template<bool physical_only=false>
@@ -526,6 +544,7 @@ extern "C" __global__ void geometry_bounds(int count,const int*tri,const double*
  if(kind==Mesh){
   const auto* c=reinterpret_cast<const mesh::DeviceContext*>(static_cast<unsigned long long>(s.half));
   double proof=mesh::cached_sweep_lower(c,t,points);
+  if(!(proof>0.))proof=mesh::cached_sweep_candidates_lower(c,t,points);
   if(proof>0.){lb[t]=proof;return;}
  }
  // The plane distance is affine on the swept hull. Its minimum is attained
@@ -927,4 +946,201 @@ extern "C" __global__ void refresh_active_box_faces32(Layout a){
   site[j]=bary[j];
   if(!a.lagged)site[4*box_supports+j]=bary[j];
  }
+}
+
+#include "cpp/contact/mesh_pure_search.cuh"
+// Pure residual: deterministic shared hash/sort, one warp per skin face.
+template<int Slots> __device__ bool pure_hash_insert(unsigned long long* table,unsigned long long key,int&slot){
+ unsigned i=unsigned((key^(key>>33))*0xff51afd7ed558ccdull)&(Slots-1);
+ for(int probe=0;probe<Slots;probe++,i=(i+1)&(Slots-1)){
+  auto old=atomicCAS(table+i,~0ull,key);if(old==~0ull||old==key){slot=int(i);return true;}
+ }return false;
+}
+template<int Slots> __device__ void pure_residual_warp(Layout a,int f){
+ using namespace tactile::mesh;int lane=threadIdx.x;if(f>=a.nface)return;
+ auto*c=reinterpret_cast<DeviceContext*>(static_cast<unsigned long long>(a.shape[1]));
+ if constexpr(Slots==512){if(!c->pure_large_faces[f])return;}
+ if constexpr(Slots==64){if(!lane)c->pure_large_faces[f]=0;}
+ __shared__ unsigned long long vertex[Slots],edge[Slots],fv[Slots];__shared__ double edgearea[Slots];__shared__ int bad,nv,ne,nfv;
+ auto cache=c->faces[f];
+ if(lane==0){bad=0;nv=ne=nfv=0;}__syncwarp();
+ for(int i=lane;i<Slots;i+=32){vertex[i]=edge[i]=fv[i]=~0ull;edgearea[i]=INFINITY;}
+ for(int i=lane;i<9;i+=32)c->prim_nodal[9*f+i]=0.;
+ if(lane<6)c->prim_wrench[6*f+lane]=0.;if(!lane)c->prim_energy[f]=0.;
+ __syncwarp();
+ if(*c->prim_fatal_face!=INT_MAX||!cache.valid||cache.overflow){
+  if(!lane){if(cache.overflow){atomicMin(c->prim_fatal_face,f);c->failure[f]=3;}c->prim_energy[f]=INFINITY;c->prim_nodal[9*f]=NAN;}
+  return;
+ }
+ if(cache.count==0 && (!a.mesh_pure_lag || c->prim_fric_count[f]==0)){
+  if(!lane){c->pure_counts[3*f]=c->pure_counts[3*f+1]=c->pure_counts[3*f+2]=0;}return;
+ }
+ const Vec*skin=cache.face;
+ for(int i=lane;i<cache.count;i+=32){
+  int tid=c->candidates[size_t(f)*c->candidate_capacity+i];auto t=c->mesh.triangles[tid];Vec obj[3]={c->mesh.vertices[t.v[0]],c->mesh.vertices[t.v[1]],c->mesh.vertices[t.v[2]]};
+  for(int j=0;j<3;j++){
+   int slot=0;auto q=closest_triangle(obj[j],skin[0],skin[1],skin[2]);
+   if(q.squared<a.dh_mm*a.dh_mm&&!pure_hash_insert<Slots>(vertex,(unsigned long long)t.v[j],slot))atomicExch(&bad,1);
+   q=closest_triangle(skin[j],obj[0],obj[1],obj[2]);
+   if(q.squared<a.dh_mm*a.dh_mm&&!pure_hash_insert<Slots>(fv,3ull*tid+j,slot))atomicExch(&bad,1);
+   bool near=false;for(int k=0;k<3;k++)near|=exact::segment_squared(skin[k],skin[(k+1)%3],obj[j],obj[(j+1)%3])<a.dh_mm*a.dh_mm;
+   if(near){
+    if(!pure_hash_insert<Slots>(edge,exact::edge_key(t.v[j],t.v[(j+1)%3]),slot))atomicExch(&bad,1);
+    else atomicMin((unsigned long long*)(edgearea+slot),__double_as_longlong(c->edge_area[c->mesh.edge_key[3*tid+j]]));
+   }
+  }
+ }
+ __syncwarp();
+ if(bad){if constexpr(Slots==64){if(!lane){c->pure_large_faces[f]=1;atomicAdd(c->pure_large_count,1);}return;}if(!lane){latch_capacity(c,f,3);atomicMin(c->prim_fatal_face,f);c->failure[f]=3;c->prim_energy[f]=INFINITY;c->prim_nodal[9*f]=NAN;printf("pure IPC shared-key overflow face=%d\n",f);}return;}
+ // Compact occupied hash slots before sorting; air/small faces never sort512.
+ int cv=0,ce=0,cf=0;
+ for(int base=0;base<Slots;base+=32){
+  auto v=vertex[base+lane],e=edge[base+lane],q=fv[base+lane];double ar=edgearea[base+lane];
+  unsigned mv=__ballot_sync(0xffffffff,v!=~0ull),me=__ballot_sync(0xffffffff,e!=~0ull),mf=__ballot_sync(0xffffffff,q!=~0ull);
+  unsigned below=lane?((1u<<lane)-1u):0u;
+  if(v!=~0ull)vertex[cv+__popc(mv&below)]=v;
+  if(e!=~0ull){int at=ce+__popc(me&below);edge[at]=e;edgearea[at]=ar;}
+  if(q!=~0ull)fv[cf+__popc(mf&below)]=q;
+  __syncwarp();cv+=__popc(mv);ce+=__popc(me);cf+=__popc(mf);
+ }
+ int limit=1;while(limit<max(cv,max(ce,cf)))limit*=2;
+ for(int i=lane;i<limit;i+=32){if(i>=cv)vertex[i]=~0ull;if(i>=ce){edge[i]=~0ull;edgearea[i]=INFINITY;}if(i>=cf)fv[i]=~0ull;}__syncwarp();
+ for(int k=2;k<=limit;k*=2)for(int j=k/2;j;j/=2){
+  for(int i=lane;i<limit;i+=32){int q=i^j;if(q>i){bool asc=(i&k)==0;
+   if((vertex[i]>vertex[q])==asc){auto t=vertex[i];vertex[i]=vertex[q];vertex[q]=t;}
+   if((fv[i]>fv[q])==asc){auto t=fv[i];fv[i]=fv[q];fv[q]=t;}
+   if((edge[i]>edge[q])==asc){auto t=edge[i];edge[i]=edge[q];edge[q]=t;double ar=edgearea[i];edgearea[i]=edgearea[q];edgearea[q]=ar;}
+  }}__syncwarp();
+ }
+ if(!lane){nv=cv;ne=ce;nfv=cf;c->pure_counts[3*f]=nv;c->pure_counts[3*f+1]=ne;c->pure_counts[3*f+2]=nfv;}
+ __syncwarp();
+ for(int i=lane;i<nv;i+=32)c->pure_vertices[size_t(f)*512+i]=int(vertex[i]);
+ for(int i=lane;i<ne;i+=32){c->pure_edges[size_t(f)*512+i]=edge[i];c->pure_edge_areas[size_t(f)*512+i]=edgearea[i];}
+ for(int i=lane;i<nfv;i+=32)c->pure_fvkeys[size_t(f)*512+i]=fv[i];__syncwarp();
+ pure::Keys keys{c->pure_vertices+size_t(f)*512,c->pure_edges+size_t(f)*512,c->pure_fvkeys+size_t(f)*512,nv,ne,nfv};keys.edge_area=c->pure_edge_areas+size_t(f)*512;
+ Vec rest[3],pos[3];for(int k=0;k<3;k++)for(int j=0;j<3;j++){int v=a.tri[3*f+k];rest[k][j]=a.X[3*v+j];pos[k][j]=rest[k][j]+a.u[3*v+j];}
+ auto r=pure::evaluate(*c,f,rest,a.area[f],a.dh_mm,a.mu,a.friction_eps_mm,a.X,a.previous,a.previous_pose,a.anchor_offset,a.tri+3*f,a.mesh_pure_lag,false,false,&keys,lane,32);
+ if(!r.valid){if(r.overflow)latch_capacity(c,f,4);atomicExch(&bad,r.overflow?3:4);}
+ __syncwarp();
+ if(bad){if(!lane){if(bad==3)atomicMin(c->prim_fatal_face,f);c->failure[f]=bad;c->prim_energy[f]=INFINITY;c->prim_nodal[9*f]=NAN;}return;}
+ double force[9]{},energy=0.;
+ for(int t=0;t<32;t++){
+  double e=__shfl_sync(0xffffffff,r.energy,t);if(!lane)energy+=e;
+  for(int j=0;j<9;j++){double v=__shfl_sync(0xffffffff,r.force[j],t);if(!lane)force[j]+=v;}
+ }
+ if(!lane){
+  c->prim_energy[f]=energy;
+  for(int k=0;k<3;k++){Vec w{};for(int i=0;i<3;i++)for(int j=0;j<3;j++)w[i]+=a.pose[3*j+i]*force[3*k+j];Vec torque=cross(pos[k],w);for(int i=0;i<3;i++){c->prim_nodal[9*f+3*k+i]=w[i];c->prim_wrench[6*f+i]+=w[i];c->prim_wrench[6*f+3+i]+=torque[i];}}
+ }
+}
+extern "C" __global__ void mesh_pure_primitives_residual(Layout a){pure_residual_warp<64>(a,blockIdx.x);}
+extern "C" __global__ void mesh_pure_primitives_residual_overflow(Layout a){
+ auto*c=reinterpret_cast<tactile::mesh::DeviceContext*>(static_cast<unsigned long long>(a.shape[1]));
+ if(!*c->pure_large_count)return;
+ for(int f=blockIdx.x;f<a.nface;f+=gridDim.x)pure_residual_warp<512>(a,f);
+}
+template<bool CurvedVF> __device__ void pure_fast_hessian(Layout a){
+ using namespace tactile::mesh;int f=blockIdx.x,lane=threadIdx.x;if(f>=a.nface)return;
+ auto*c=reinterpret_cast<DeviceContext*>(static_cast<unsigned long long>(a.shape[1]));
+ for(int i=lane;i<81;i+=32)c->prim_hess[81*f+i]=0.f;__syncwarp();
+ if(*c->prim_fatal_face!=INT_MAX||!c->faces[f].valid){if(!lane){c->prim_energy[f]=INFINITY;c->prim_nodal[9*f]=NAN;}return;}
+ pure::Keys keys{c->pure_vertices+size_t(f)*512,c->pure_edges+size_t(f)*512,c->pure_fvkeys+size_t(f)*512,c->pure_counts[3*f],c->pure_counts[3*f+1],c->pure_counts[3*f+2]};keys.edge_area=c->pure_edge_areas+size_t(f)*512;
+ Vec rest[3];for(int k=0;k<3;k++)for(int j=0;j<3;j++)rest[k][j]=a.X[3*a.tri[3*f+k]+j];
+ auto r=pure::search_hessian<CurvedVF>(*c,f,rest,keys,a.area[f],a.dh_mm,a.mu,a.friction_eps_mm,a.mesh_pure_lag,lane,32);
+ __shared__ float H[32][81];for(int i=0;i<81;i++)H[lane][i]=r.h[i];__syncwarp();
+ for(int l=lane;l<81;l+=32){int ab=l/9,comp=l%9,k=ab/3,h=ab%3,i=comp/3,j=comp%3;double total=0.;
+  for(int p=0;p<3;p++)for(int q=0;q<3;q++){float sum=0;for(int t=0;t<32;t++)sum+=H[t][9*(3*k+p)+3*h+q];total+=a.pose[3*p+i]*sum*a.pose[3*q+j];}c->prim_hess[81*f+l]=float(total);
+ }
+}
+extern "C" __global__ void mesh_pure_fast_eval(Layout a){pure_fast_hessian<false>(a);}
+extern "C" __global__ void mesh_pure_curved_eval(Layout a){pure_fast_hessian<true>(a);}
+
+// A full warp cooperates on each face, retaining sorted deterministic keys.
+// Every lane owns private derivatives; fixed shared-memory reduction has no atomics.
+__device__ void pure_face(Layout a,int f,bool hessian,bool freeze,double omega=1.){
+ using namespace tactile::mesh;
+ auto*c=reinterpret_cast<DeviceContext*>(static_cast<unsigned long long>(a.shape[1]));
+ if(!hessian){for(int i=0;i<9;i++)c->prim_nodal[9*f+i]=0.;for(int i=0;i<6;i++)c->prim_wrench[6*f+i]=0.;c->prim_energy[f]=0.;}
+ else for(int i=0;i<81;i++)c->prim_hess[81*f+i]=0.f;
+ if(*c->prim_fatal_face!=INT_MAX){c->prim_energy[f]=INFINITY;c->prim_nodal[9*f]=NAN;return;}
+ Vec rest[3],pos[3];for(int k=0;k<3;k++)for(int j=0;j<3;j++){int v=a.tri[3*f+k];rest[k][j]=a.X[3*v+j];pos[k][j]=rest[k][j]+a.u[3*v+j];}
+ pure::Keys saved{c->pure_vertices+size_t(f)*512,c->pure_edges+size_t(f)*512,c->pure_fvkeys+size_t(f)*512,c->pure_counts[3*f],c->pure_counts[3*f+1],c->pure_counts[3*f+2]};saved.edge_area=c->pure_edge_areas+size_t(f)*512;
+ auto result=pure::evaluate(*c,f,rest,a.area[f],a.dh_mm,a.mu,a.friction_eps_mm,a.X,a.previous,a.previous_pose,a.anchor_offset,a.tri+3*f,a.mesh_pure_lag,hessian,freeze,freeze?&saved:nullptr,0,1,omega);
+ if(!result.valid){
+  c->failure[f]=result.overflow?3:4;if(result.overflow){latch_capacity(c,f,4);atomicMin(c->prim_fatal_face,f);}
+  c->prim_energy[f]=INFINITY;c->prim_nodal[9*f]=NAN;printf("pure IPC fatal face=%d reason=%d\n",f,c->failure[f]);return;
+ }
+ if(freeze)return;
+ if(hessian){
+  for(int l=0;l<81;l++){int ab=l/9,comp=l%9,k=ab/3,h=ab%3,i=comp/3,j=comp%3;double sum=0.;for(int p=0;p<3;p++)for(int q=0;q<3;q++)sum+=a.pose[3*p+i]*result.hessian[9*(3*k+p)+3*h+q]*a.pose[3*q+j];c->prim_hess[81*f+l]=float(sum);}
+ }else{
+  c->prim_energy[f]=result.energy;
+  for(int k=0;k<3;k++){Vec force{};for(int i=0;i<3;i++)for(int j=0;j<3;j++)force[i]+=a.pose[3*j+i]*result.force[3*k+j];Vec torque=cross(pos[k],force);for(int i=0;i<3;i++){c->prim_nodal[9*f+3*k+i]=force[i];c->prim_wrench[6*f+i]+=force[i];c->prim_wrench[6*f+3+i]+=torque[i];}}
+ }
+}
+__device__ void pure_hessian_face(Layout a,int f){
+ using namespace tactile::mesh;int lane=threadIdx.x;
+ auto*c=reinterpret_cast<DeviceContext*>(static_cast<unsigned long long>(a.shape[1]));
+ __shared__ double sumH[32][81];__shared__ int invalid[32];
+ pure::Keys keys{c->pure_vertices+size_t(f)*PureMaxPerFace,c->pure_edges+size_t(f)*PureMaxPerFace,c->pure_fvkeys+size_t(f)*PureMaxPerFace,c->pure_counts[3*f],c->pure_counts[3*f+1],c->pure_counts[3*f+2]};keys.edge_area=c->pure_edge_areas+size_t(f)*PureMaxPerFace;
+ if(*c->prim_fatal_face!=INT_MAX||!c->faces[f].valid){if(lane==0){c->prim_energy[f]=INFINITY;c->prim_nodal[9*f]=NAN;}return;}
+ Vec rest[3];for(int k=0;k<3;k++)for(int j=0;j<3;j++)rest[k][j]=a.X[3*a.tri[3*f+k]+j];
+ auto r=pure::evaluate(*c,f,rest,a.area[f],a.dh_mm,a.mu,a.friction_eps_mm,a.X,a.previous,a.previous_pose,a.anchor_offset,a.tri+3*f,a.mesh_pure_lag,true,false,&keys,lane,32);
+ invalid[lane]=!r.valid;for(int i=0;i<81;i++)sumH[lane][i]=r.hessian[i];__syncthreads();
+ bool bad=false;for(int i=0;i<32;i++)bad|=invalid[i];
+ if(bad){if(!lane){c->prim_energy[f]=INFINITY;c->prim_nodal[9*f]=NAN;}return;}
+ for(int l=lane;l<81;l+=32){int ab=l/9,comp=l%9,k=ab/3,h=ab%3,i=comp/3,j=comp%3;double total=0.;
+  for(int p=0;p<3;p++)for(int q=0;q<3;q++){double z=0.;for(int t=0;t<32;t++)z+=sumH[t][9*(3*k+p)+3*h+q];total+=a.pose[3*p+i]*z*a.pose[3*q+j];}
+  c->prim_hess[81*f+l]=float(total);
+ }
+}
+extern "C" __global__ void freeze_primitive_friction(Layout a,double omega){int f=blockIdx.x*blockDim.x+threadIdx.x;if(f<a.nface)pure_face(a,f,false,true,omega);}
+extern "C" __global__ void mesh_exact_primitives_eval(Layout a){
+ using namespace tactile::mesh;int f=blockIdx.x,lane=threadIdx.x;if(f>=a.nface)return;
+ if(a.mesh_pure_ipc){pure_hessian_face(a,f);return;}
+ auto*c=reinterpret_cast<DeviceContext*>(static_cast<unsigned long long>(a.shape[1]));if(!c->exact_ipc)return;
+ int fatal=*c->prim_fatal_face;if(fatal!=INT_MAX){if(!lane){c->prim_energy[f]=INFINITY;c->prim_nodal[9*f]=NAN;if(f==fatal)c->failure[f]=3;}return;}
+ __shared__ FaceCache cache;__shared__ exact::ActiveKeys keys;
+ __shared__ double hess[32][81],totalH[81];__shared__ int invalid[32];__shared__ bool reuse;
+ if(!lane){cache=c->faces[f];reuse=cache.valid&&!cache.overflow&&c->prim_hess_valid[f]!=0;if(reuse){for(int k=0;k<9;k++)reuse&=c->prim_hess_stamp[19*f+k]==cache.face[k/3][k%3];for(int k=0;k<9;k++)reuse&=c->prim_hess_stamp[19*f+9+k]==a.pose[k];reuse&=c->prim_hess_stamp[19*f+18]==a.dh_mm;}}
+ __syncthreads();if(reuse)return;
+ for(int i=lane;i<81;i+=32)c->prim_hess[81*f+i]=0.f;
+ __syncthreads();
+ if(cache.overflow){if(!lane){atomicMin(c->prim_fatal_face,f);c->failure[f]=3;printf("exact IPC fatal cache overflow face=%d\n",f);c->prim_energy[f]=INFINITY;c->prim_nodal[9*f]=NAN;}return;}
+ if(!cache.valid||cache.count==0){if(!lane){c->prim_hess_valid[f]=cache.valid;for(int k=0;k<9;k++)c->prim_hess_stamp[19*f+k]=cache.face[k/3][k%3];for(int k=0;k<9;k++)c->prim_hess_stamp[19*f+9+k]=a.pose[k];c->prim_hess_stamp[19*f+18]=a.dh_mm;}return;}
+ if(!lane)keys=exact::active_keys(c->mesh,cache.face,c->candidates+size_t(f)*c->candidate_capacity,cache.count,a.dh_mm);
+ __syncthreads();
+ if(keys.overflow){if(!lane){latch_capacity(c,f,5);atomicMin(c->prim_fatal_face,f);c->failure[f]=3;c->pair_stats[3*f+2]+=1;printf("exact IPC fatal primitive overflow face=%d\n",f);c->prim_energy[f]=INFINITY;c->prim_nodal[9*f]=NAN;}return;}
+ Vec rest[3],pos[3];for(int k=0;k<3;k++)for(int j=0;j<3;j++){int v=a.tri[3*f+k];rest[k][j]=a.X[3*v+j];pos[k][j]=rest[k][j]+a.u[3*v+j];}
+ exact::FaceResult value;const int all[3]={0,1,2};
+ for(int k=lane;k<keys.nv;k+=32){int v=keys.vertices[k];exact::accumulate(value,exact::vf(cache.face,c->mesh.vertices[v],c->exact_weight*fmin(a.area[f],c->vertex_area[v]),a.dh_mm),all);}
+ for(int k=lane;k<keys.nfv;k+=32){int tid=int(keys.fvkeys[k]/3),corner=int(keys.fvkeys[k]%3);auto t=c->mesh.triangles[tid];Vec object[3]={c->mesh.vertices[t.v[0]],c->mesh.vertices[t.v[1]],c->mesh.vertices[t.v[2]]};int index[1]={corner};exact::accumulate(value,exact::fv(cache.face[corner],object,c->exact_weight*fmin(a.area[f],c->triangle_area[tid])/c->skin_vertex_valence[3*f+corner],a.dh_mm),index);}
+ for(int k=lane;k<3*keys.ne;k+=32){
+  auto key=keys.edges[k/3];int s=k%3;Vec object[2]={c->mesh.vertices[int(key>>32)],c->mesh.vertices[int(unsigned(key))]};
+  if(!(exact::segment_squared(cache.face[s],cache.face[(s+1)%3],object[0],object[1])<a.dh_mm*a.dh_mm))continue;
+  double area=INFINITY;for(int i=0;i<cache.count;i++){int tid=c->candidates[size_t(f)*c->candidate_capacity+i];auto t=c->mesh.triangles[tid];for(int j=0;j<3;j++)if(exact::edge_key(t.v[j],t.v[(j+1)%3])==key)area=fmin(area,c->edge_area[c->mesh.edge_key[3*tid+j]]);}
+  Vec edge[2]={cache.face[s],cache.face[(s+1)%3]},d=sub(rest[(s+1)%3],rest[s]);int index[2]={s,(s+1)%3};exact::accumulate(value,exact::ee(edge,object,dot(d,d),c->exact_weight*fmin(a.area[f],area)/c->skin_edge_valence[3*f+s],a.dh_mm),index);
+ }
+ invalid[lane]=!value.valid;for(int i=0;i<81;i++)hess[lane][i]=value.hessian[i];
+ __syncthreads();
+ bool bad=false;for(int i=0;i<32;i++)bad|=invalid[i];
+ if(bad){if(!lane){c->failure[f]=4;printf("exact IPC fatal derivative face=%d\n",f);c->prim_energy[f]=INFINITY;c->prim_nodal[9*f]=NAN;}return;}
+ for(int i=lane;i<81;i+=32){double sum=0.;for(int t=0;t<32;t++)sum+=hess[t][i];totalH[i]=sum;}
+ __syncthreads();
+ for(int l=lane;l<81;l+=32){int pair=l/9,comp=l%9,k=pair/3,h=pair%3,i=comp/3,j=comp%3;double sum=0.;for(int p=0;p<3;p++)for(int q=0;q<3;q++)sum+=a.pose[3*p+i]*totalH[9*(3*k+p)+3*h+q]*a.pose[3*q+j];c->prim_hess[81*f+l]=float(sum);}
+ if(!lane){for(int k=0;k<9;k++)c->prim_hess_stamp[19*f+k]=cache.face[k/3][k%3];for(int k=0;k<9;k++)c->prim_hess_stamp[19*f+9+k]=a.pose[k];c->prim_hess_stamp[19*f+18]=a.dh_mm;c->prim_hess_valid[f]=1;}
+
+}
+
+// Residual/energy evaluations do not compute a Hessian that no consumer reads.
+// assemble_tangent recomputes the complete projected Hessian at its own state.
+extern "C" __global__ void mesh_exact_primitives_residual(Layout a){
+ using namespace tactile::mesh;int f=blockIdx.x*blockDim.x+threadIdx.x;if(f>=a.nface)return;if(a.mesh_pure_ipc){pure_face(a,f,false,false);return;}auto*c=reinterpret_cast<DeviceContext*>(static_cast<unsigned long long>(a.shape[1]));
+ for(int i=0;i<9;i++)c->prim_nodal[9*f+i]=0.;for(int i=0;i<6;i++)c->prim_wrench[6*f+i]=0.;c->prim_energy[f]=0.;auto cache=c->faces[f];
+ int fatal=*c->prim_fatal_face;if(fatal!=INT_MAX){c->prim_energy[f]=INFINITY;c->prim_nodal[9*f]=NAN;if(f==fatal)c->failure[f]=3;return;}
+ if(cache.overflow){atomicMin(c->prim_fatal_face,f);c->failure[f]=3;c->prim_energy[f]=INFINITY;c->prim_nodal[9*f]=NAN;printf("exact IPC fatal cache overflow face=%d\n",f);return;}if(!cache.valid||!cache.count)return;
+ Vec rest[3],pos[3];for(int k=0;k<3;k++)for(int j=0;j<3;j++){int v=a.tri[3*f+k];rest[k][j]=a.X[3*v+j];pos[k][j]=rest[k][j]+a.u[3*v+j];}
+ auto result=exact::first_evaluate(c->mesh,cache.face,rest,a.area[f],c->skin_vertex_valence+3*f,c->skin_edge_valence+3*f,c->candidates+size_t(f)*c->candidate_capacity,cache.count,c->triangle_area,c->vertex_area,c->edge_area,c->exact_weight,a.dh_mm);
+ if(!result.valid){c->failure[f]=result.overflow?3:4;if(result.overflow){latch_capacity(c,f,5);atomicMin(c->prim_fatal_face,f);c->pair_stats[3*f+2]+=1;}c->prim_energy[f]=INFINITY;c->prim_nodal[9*f]=NAN;printf("exact IPC fatal face=%d reason=%d\n",f,c->failure[f]);return;}
+ c->prim_energy[f]=result.energy;for(int k=0;k<3;k++){Vec force{};for(int i=0;i<3;i++)for(int j=0;j<3;j++)force[i]+=a.pose[3*j+i]*result.force[3*k+j];Vec torque=cross(pos[k],force);for(int i=0;i<3;i++){c->prim_nodal[9*f+3*k+i]=force[i];c->prim_wrench[6*f+i]+=force[i];c->prim_wrench[6*f+3+i]+=torque[i];}}
 }

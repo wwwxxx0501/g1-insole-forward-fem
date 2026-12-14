@@ -37,6 +37,47 @@ __device__ __forceinline__ void patch_at(const Layout& a){
 }
 __global__ void patch(Layout a){patch_at(a);}
 __global__ void patch_pair(Layout left,Layout right){patch_at(blockIdx.y?right:left);}
+__device__ __forceinline__ float prism_sum(float x,unsigned mask,int lane){
+ float sum=0.f;
+ for(int k=0;k<6;k++){float value=__shfl_sync(mask,x,k,8);if(k/3==(lane%6)/3)sum+=value;}
+ return sum;
+}
+__device__ __forceinline__ void prism_at(const Layout& a){
+ const int lane=threadIdx.x&7,p=(blockIdx.x*blockDim.x+threadIdx.x)/8;
+ if(p>=a.np)return;
+ unsigned mask=0xffu<<(threadIdx.x&24);int e=p*6+lane;
+ float F[9]{},C[9]{},J=1.f,I=0.f,V=0.f,mu=0.f,lambda=0.f;
+ if(lane<6){
+  for(int i=0;i<9;++i){
+   float x=(i/3==i%3);
+   for(int k=0;k<4;++k){int v=a.id[8*p+a.local[4*e+k]];if(v>=0)x=fmaf(float(a.u_free[3*v+i/3]),float(a.G[12*e+3*k+i%3]),x);}
+   F[i]=x;I=fmaf(x,x,I);
+  }
+  for(int k=0;k<9;++k){
+   int i=k/3,j=k%3,i1=(i+1)%3,i2=(i+2)%3,j1=(j+1)%3,j2=(j+2)%3;
+   C[k]=fmaf(F[3*i1+j1],F[3*i2+j2],-F[3*i1+j2]*F[3*i2+j1]);
+  }
+  J=fmaf(F[0],C[0],fmaf(F[1],C[1],F[2]*C[2]));a.J[e]=J;
+  V=float(a.V[e]);mu=float(a.mu_el[e]);lambda=float(a.lambda[e]);
+ }
+ float vj=V*J,vs=V;
+ {vj=prism_sum(vj,mask,lane);vs=prism_sum(vs,mask,lane);}
+ float jb=vj/vs;
+ if(__any_sync(mask,!(J>0.f)) || !(jb>0.f)){if(!lane)a.e[p]=INFINITY;return;}
+ float s=cbrtf(jb/J);s*=s;float logj=logf(jb);
+ float mean=V*(mu*(s*I/3.f-1.f)+lambda*logj);
+ mean=prism_sum(mean,mask,lane);
+ mean/=vj;
+ float energy=V*(.5f*mu*(s*I-3.f)-mu*logj+.5f*lambda*logj*logj),inv=0.f;
+ if(J<.5f){float x=2.f*J,y=x-1.f;energy-=V*2.5f*mu*y*y*logf(x);inv=-5.f*mu*(2.f*y*logf(x)+y*y/x);}
+ for(int k=4;k;k/=2)energy+=__shfl_xor_sync(mask,energy,k,8);
+ if(!lane)a.e[p]=energy;if(lane>=6)return;
+ for(int i=0;i<3;++i){
+  float P[3];for(int j=0;j<3;++j)P[j]=V*fmaf(mu*s,F[3*i+j],(mean+inv-mu*s*I/(3.f*J))*C[3*i+j]);
+  for(int k=0;k<4;++k){float val=0.f;for(int j=0;j<3;++j)val=fmaf(P[j],float(a.G[12*e+3*k+j]),val);a.r_el[12*e+3*k+i]=val;}
+ }
+}
+__global__ void prism_patch(Layout a){prism_at(a);}
 __global__ void viscous(Layout a){
  int e=blockIdx.x*blockDim.x+threadIdx.x;if(e>=a.nt)return;
  if(a.mat[e] || a.eta==0.){for(int i=0;i<12;++i)a.rv[12*e+i]=0.;a.v_energy[e]=0.;return;}
@@ -84,7 +125,7 @@ __global__ void gather_node_residual(Layout a){
  }else for(int j=a.face_offsets[v];j<a.face_offsets[v+1];++j){
   int corner=a.face_corners[j],f=corner/3,side=corner%3;
   if(a.inactive_faces && a.inactive_faces[f])continue;
-  if(a.face_nodal32 && a.force32 && (!a.lagged || a.graph_lag32)){
+  if(a.face_nodal32 && (a.mesh_pure_ipc || (a.force32 && (!a.lagged || a.graph_lag32)))){
    for(int c=0;c<3;++c)r[c]-=a.face_nodal32[9*f+3*side+c];
    continue;
   }

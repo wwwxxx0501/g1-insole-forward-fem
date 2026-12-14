@@ -21,7 +21,7 @@ def run(args,family,out,seconds=1800,extra=None):
  with open('/tmp/tactile_waveD_3060.lock','a') as lock,log.open('w') as f:
   fcntl.flock(lock,fcntl.LOCK_EX)
   sources=[ROOT/str(args[0]),ROOT/'apps/task_scoring.py',ROOT/'apps/recording.py',ROOT/'apps/runtime_guard.py',
-           ROOT/'apps/verification/surface_witness.py',ROOT/'apps/verification/fr3_cpu.py',ROOT/'apps/verification/independent.py',
+           ROOT/'apps/verification/surface_witness.py',ROOT/'apps/verification/slip_audit.py',ROOT/'apps/verification/fr3_cpu.py',ROOT/'apps/verification/independent.py',
            ROOT/'adapters/python/unified.py',ROOT/'configs/default_runtime.json',ROOT/'configs/calibrated_shared_material.json',
            ROOT/'configs/fr3_v11_sensor_cal.json',ROOT/'configs/g1_insole_sensor_cal.json',
            ROOT/'profiles/fr3/h1.4_z4f1.npz',ROOT/'profiles/g1/compact_Z4B.npz']

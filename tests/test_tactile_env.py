@@ -11,6 +11,7 @@ class ContractSmoke(unittest.TestCase):
   env=factory()
   try:
    obs,info=env.reset();self.assertEqual(info['contract'],CONTRACT)
+   self.assertTrue(np.isfinite(obs['pressure_kPa']).all())
    for key,value in env.opts.get('backend_environment',{}).items():self.assertEqual(os.environ.get(key),explicit.get(key,str(value)))
    rows=[]
    for _ in range(5):
@@ -36,6 +37,14 @@ class ContractSmoke(unittest.TestCase):
   finally:
    if old is None:os.environ.pop('TACTILE_EXPERIMENTAL_MESH',None)
    else:os.environ['TACTILE_EXPERIMENTAL_MESH']=old
+ def test_fr3_stl_exact(self):
+  saved={k:os.environ.get(k) for k in ('TACTILE_EXPERIMENTAL_MESH','TACTILE_MESH_EXACT_IPC','TACTILE_MESH_EXACT_IPC_WEIGHT')}
+  os.environ.update(TACTILE_EXPERIMENTAL_MESH='1',TACTILE_MESH_EXACT_IPC='1',TACTILE_MESH_EXACT_IPC_WEIGHT='.001')
+  try:self.run_case('FR3_STL_exact',lambda:FR3TactileEnv(mesh_file=R/'tests/assets/stl/box12.stl'))
+  finally:
+   for k,v in saved.items():
+    if v is None:os.environ.pop(k,None)
+    else:os.environ[k]=v
  def test_g1(self):self.run_case('G1',lambda:G1TactileEnv(hall_stride=1))
 if __name__=='__main__':
  result=unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(ContractSmoke))

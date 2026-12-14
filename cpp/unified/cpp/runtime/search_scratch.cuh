@@ -17,7 +17,11 @@ struct SearchScratch {
  const int *bsr_row{},*bsr_col{}; // immutable finest-level sparsity, owned by the bound pad
  cudaGraph_t mg_source[4]{};const int* krylov_live{};
  cudaGraphExec_t mg_refresh{},mg_solve{},mg_unpack{};
- int graph_calls{},graph_fallbacks{},coupled_rounds{},lagged_rounds{};
+ // Host-only totals include superseded passes. Never used by solver decisions.
+ long long passes{}, assessments{}, rejected_trials{}, linear_checks{};
+ double last_defect{},peak_defect{};
+ int pure_refresh32_count{};
+ int graph_calls{},graph_fallbacks{},coupled_rounds{},lagged_rounds{},last_search_rounds{};
  unsigned* link_masks{};
  unsigned long long* feature_bits{};
  int* inactive_faces{};size_t face_capacity{};

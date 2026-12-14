@@ -2,7 +2,7 @@
 import os
 os.environ['MUJOCO_GL']='egl'
 from pathlib import Path
-import sys,json,argparse,subprocess,math
+import sys,json,argparse,subprocess,math,hashlib
 from functools import lru_cache
 import numpy as np
 ROOT=Path(__file__).resolve().parents[1]
@@ -62,9 +62,10 @@ def dashed_polyline(draw,points,fill,width=3,on=9.,off=6.):
     a=at/length;b=(at+run)/length
     draw.line((x0+(x1-x0)*a,y0+(y1-y0)*a,x0+(x1-x0)*b,y0+(y1-y0)*b),fill=fill,width=width)
    at+=run;phase+=run
-def force_chart(draw,times,series,i,weight,family):
+def force_chart(draw,times,series,i,weight,family,hall_feedback=False):
  colors=[(72,205,232),(255,175,85),(121,231,150)]
  labels=['左指夹紧力','右指夹紧力（虚线）','双指竖向承重'] if family=='fr3' else ['左脚垂向力','右脚垂向力（虚线）','双脚总支撑力']
+ if hall_feedback:labels=['左指 Fn 真值','霍尔估计 Fn（虚线）','控制目标夹力']
  draw.rectangle((0,790,1120,1080),fill=(16,24,35))
  draw.text((20,800),'受力随时间变化',font=F(24),fill='white')
  for j,label in enumerate(labels):
@@ -162,9 +163,9 @@ def skin_panel(canvas,draw,skin,frame,limit,family,raster,normal):
    raster.draw(canvas,skin,frame,side,limit,at)
   else:draw.text((x,460),'载荷闭合未通过',font=F(22),fill=(160,45,45))
  draw.text((1140,653),'法向接触载荷 / 初始面积；固定P99色标，超量程同色',font=F(17),fill=(65,80,85))
-def hall_panel(draw,values,limit,family,chips,outline=None):
+def hall_panel(draw,values,limit,family,chips,outline=None,hall_feedback=False):
  draw.text((1140,690),'Hall 磁场变化 |ΔB|',font=F(29),fill='white')
- draw.text((1140,727),'相对首帧；统一固定色标，超量程同色',font=F(17),fill=(190,210,225))
+ draw.text((1140,727),('已扣除当前开度空载场 B_empty(jaw)' if hall_feedback else '相对首帧；统一固定色标，超量程同色'),font=F(17),fill=(190,210,225))
  for side in range(2):
   x0=1160+385*side;count=9 if family=='fr3' else 112;v=values[count*side:count*(side+1)]
   label=('左指' if side==0 else '右指') if family=='fr3' else ('左脚' if side==0 else '右脚')
@@ -304,6 +305,14 @@ def render(path,out):
   except KeyError:mass=float(sum(m.body_mass[j] for j in range(m.nbody) if (mj.mj_id2name(m,mj.mjtObj.mjOBJ_BODY,j) or '').startswith('link_')))
  else:
   series=force_chart_series(family,W);mass=float(m.body_mass.sum())
+ hall_feedback=record.get('controller')=='Hall_18 and jaw encoders'
+ if hall_feedback:
+  title='纯霍尔闭环抓取' if stem.endswith('adaptive') else '固定夹持目标对照'
+  # Control consumes the previous sample. Compare Fn at the sensor timestamp.
+  samples=[rows[int(k)].get('hall_observation') for k in steps]
+  delta=np.stack([v['delta_B_uT'] if v else np.zeros((18,3)) for v in samples])
+  magnitude=np.linalg.norm(delta,axis=2);hall_limit=max(.1,float(np.percentile(magnitude,95)))
+  series=np.array([[abs(rows[max(0,int(k)-1)]['wrench'][0][2]),v['Fn_hat_N'][0] if v else 0.,rows[int(k)]['setpoint_N']] for k,v in zip(steps,samples)])
  weight=mass*9.81
  np.savez_compressed(out/(stem+'_plot_data.npz'),time_s=times,force_N=series,hall_delta_magnitude_uT=magnitude,weight_N=weight)
  movie=out/(stem+'_'+str(source_commit)[:7]+'.mp4')
@@ -368,8 +377,8 @@ def render(path,out):
     ids=[j for j in range(m.nbody) if (mj.mj_id2name(m,mj.mjtObj.mjOBJ_BODY,j) or '').startswith('fr3_')]
     body=d.xpos[ids];main.lookat[:]=(body.min(0)+body.max(0))*.5;main.distance=max(1.0,1.35*np.linalg.norm(np.ptp(body,axis=0)))
     close.lookat[:]=d.site_xpos[sites].mean(0)
-    if 'object_native' in [mj.mj_id2name(m,mj.mjtObj.mjOBJ_GEOM,j) for j in range(m.ngeom)]:
-     mass=float(m.body_mass[m.geom_bodyid[m.geom('object_native').id]])
+    payload_name=next((name for name in ('object_visual','object_native') if mj.mj_name2id(m,mj.mjtObj.mjOBJ_GEOM,name)>=0),None)
+    if payload_name:mass=float(m.body_mass[m.geom_bodyid[m.geom(payload_name).id]])
     else:mass=float(sum(m.body_mass[j] for j in range(m.nbody) if (mj.mj_id2name(m,mj.mjtObj.mjOBJ_BODY,j) or '').startswith('link_')))
     mass_label=f'物体 {mass*1000:.0f} g / {mass*9.81:.2f} N'
    else:
@@ -412,12 +421,15 @@ def render(path,out):
      caption=f'手抬升 {height:.2f} mm　末端移动 {1000*np.linalg.norm(tip-oldtip):.1f} mm'
     if 'insertion_score' in row:
      score=row['insertion_score'];caption=f'入孔 {score["depth_mm"]:.2f} mm　偏差 {np.linalg.norm(score["tip_xy_error_mm"]):.3f} mm　倾角 {score["tilt_deg"]:.2f}°'
+    if hall_feedback:
+     v=samples[i]
+     caption=(f"滑移比 {max(v['slip_ratio']):.2f}　中心 x {v['center_x_mm'][0]:.1f} mm　目标夹力 {series[i,2]:.1f} N" if v else '等待首个霍尔样本')
     draw.text((rx,249),caption,fill='white',font=F(22))
    else:draw.text((rx,249),f'实际速度 {hud[i].get("speed_m_s",0):.3f} m/s',fill='white',font=F(24))
    draw.text((rx,281),f'原生指尖/足底帮托 = {hud[i].get("native_N",0):.3g} N',fill=(150,230,180),font=F(19))
-   force_chart(draw,times,series,i,weight,family)
+   force_chart(draw,times,series,i,weight,family,hall_feedback)
    skin_panel(canvas,draw,skin,i,pressure_limit,family,raster,fn)
-   hall_panel(draw,magnitude[i],hall_limit,family,chips,(X,boundary,low,span) if family=='g1' else None)
+   hall_panel(draw,magnitude[i],hall_limit,family,chips,(X,boundary,low,span) if family=='g1' else None,hall_feedback)
 
    process.stdin.write(np.asarray(canvas).tobytes())
    if i==min(30,len(q)-1):poster=canvas.copy()
@@ -432,7 +444,7 @@ def render(path,out):
   process.stdin.close();code=process.wait();renderer.close();close_renderer.close()
  if code:raise RuntimeError('ffmpeg failed')
  if poster:poster.save(movie.with_suffix('.png'))
- return dict(source_commit=source_commit,CPU_audit_failed=cpu_failed,mesh_file=record.get('mesh_file'),task_type=record.get('task_score',{}).get('task',record.get('task')),source=str(path),video=str(movie),frames=len(q)+end_hold_frames,simulation_frames=len(q),end_hold_frames=end_hold_frames,fps=50,width=1920,height=1080,complete_simulation=complete,status='RENDERED',scene=str(scene),force_definition='FR3: [abs(local left Fz), abs(local right Fz), -sum(world pad Fz)]; G1: [world left Fz, world right Fz, sum(world Fz)]',hall_definition='norm(B(t)-B(first frame)); one fixed positive color scale for both sides',skin_recorded=skin is not None,skin_force_closure_max_N=float(np.max(skin['skin_force_closure_N'])) if skin is not None else None,skin_temporal_interpolated=False,pressure_display='FEM normal load / reference face area; spatial linear display; fixed positive-pressure P99 sqrt color; peak labels unclipped; see *_skin_load.npz',hall_color_scale='fixed trajectory P95; saturation is displayed; peak labels are unclipped',skin_arrows=False)
+ return dict(render_source_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),source_commit=source_commit,CPU_audit_failed=cpu_failed,mesh_file=record.get('mesh_file'),task_type=record.get('task_score',{}).get('task',record.get('task')),source=str(path),video=str(movie),frames=len(q)+end_hold_frames,simulation_frames=len(q),end_hold_frames=end_hold_frames,fps=50,width=1920,height=1080,complete_simulation=complete,status='RENDERED',scene=str(scene),force_definition='FR3: [abs(local left Fz), abs(local right Fz), -sum(world pad Fz)]; G1: [world left Fz, world right Fz, sum(world Fz)]',hall_definition='norm(B(t)-B(first frame)); one fixed positive color scale for both sides',skin_recorded=skin is not None,skin_force_closure_max_N=float(np.max(skin['skin_force_closure_N'])) if skin is not None else None,skin_temporal_interpolated=False,pressure_display='FEM normal load / reference face area; spatial linear display; fixed positive-pressure P99 sqrt color; peak labels unclipped; see *_skin_load.npz',hall_color_scale='fixed trajectory P95; saturation is displayed; peak labels are unclipped',skin_arrows=False)
 def main():
  ap=argparse.ArgumentParser();ap.add_argument('--stage',default='waveE');ap.add_argument('--input',type=Path);ap.add_argument('--output',type=Path);ap.add_argument('--only',default='');a=ap.parse_args()
  folder=a.input or ROOT/'deliverables/final_release'/a.stage;out=a.output or ROOT/'deliverables/final_release/videos_waveE_fix';out.mkdir(parents=True,exist_ok=True)

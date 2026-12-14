@@ -1,0 +1,77 @@
+{
+  "name": "004_sugar_box",
+  "source_kind": "Hausdorff_certified_decimated_official_YCB_scan",
+  "raw_YCB_scan": false,
+  "source_url": "https://ycb-benchmarks.s3.amazonaws.com/data/google/004_sugar_box_google_16k.tgz",
+  "mesh_file": "original.stl",
+  "mesh_scale": 0.001,
+  "mass_kg": 0.514,
+  "mass_scope": "published nominal YCB assigned mass, not a new weighing",
+  "nominal_source": "https://publications.ri.cmu.edu/storage/publications/pub_files/2015/8/ycb_journal_v26.pdf",
+  "volume_mm3": 637841.2616857393,
+  "inertial_pos_m": [
+    -0.00036536846261624254,
+    0.00023205730011779024,
+    -0.0020109310379937567
+  ],
+  "fullinertia_kg_m2": [
+    0.0013592727580954604,
+    0.0016206326425530528,
+    0.00040799730150241955,
+    9.497609894361848e-06,
+    -1.6406106381076313e-05,
+    -4.818469478072478e-05
+  ],
+  "grasp_center_mm": [
+    0.0,
+    -0.13949966430664062,
+    0.0
+  ],
+  "grip_half_mm": [
+    47.08100203424692,
+    22.239500045776367,
+    88.00749946567521
+  ],
+  "grip_width_mm": 44.479000091552734,
+  "width_within_62mm": true,
+  "initial_clamp_N": 14,
+  "faces": 6000,
+  "watertight": true,
+  "repair_removed_patch_diameter_mm": [],
+  "hausdorff_certificate": {
+    "forward": {
+      "passed": true,
+      "continuum_upper_mm": 0.14999532406753713,
+      "depth": 5
+    },
+    "reverse": {
+      "passed": true,
+      "continuum_upper_mm": 0.14999961558132913,
+      "depth": 7
+    }
+  },
+  "reduced_and_repair_gate_passed": true,
+  "face_budget_passed": true,
+  "coacd_parts": [
+    "coll_00.stl"
+  ],
+  "preparation_note": "If reduction certificate fails, original repaired surface retained; face-budget gate honestly UNPASSED",
+  "script_sha256": "09dc5f5737bac119d907fe3e897814fd4ca06b14a03a7d3f898736cca1412d82",
+  "input_sha256": "ab38a368a2de500f57b005ed6b2a8e0ef00193c70f1945638e68f46f8a96615c",
+  "sha256": {
+    "original.stl": "8eb7ff42e4f4fbfa1d4c13603dd96ff8c6e8079e47e87bfb3afe75797c74d200",
+    "coll_00.stl": "0a27da053c7520f15d4468436cd41b0503617a6df087ee3ce3747f3ce0935572"
+  },
+  "grip_width_scope": "original vertex bounds in actual 20.2mm x/z pad footprint, NOT global bbox",
+  "global_bbox_extent_mm": [
+    94.16200256347656,
+    49.49599838256836,
+    176.01499938964844
+  ],
+  "grip_patch_half_y_mm": [
+    22.438433415657983,
+    22.040566675894752
+  ],
+  "official_scan_derived": true,
+  "coacd_scope": "explicit old original-scan environment proxy; tactile uses certified decimated surface"
+}

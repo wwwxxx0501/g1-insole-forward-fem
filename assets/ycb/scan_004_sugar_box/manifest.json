@@ -1,0 +1,76 @@
+{
+  "name": "004_sugar_box",
+  "source_kind": "official_YCB_google_16k",
+  "raw_YCB_scan": true,
+  "source_url": "https://ycb-benchmarks.s3.amazonaws.com/data/google/004_sugar_box_google_16k.tgz",
+  "mesh_file": "original.stl",
+  "mesh_scale": 0.001,
+  "mass_kg": 0.514,
+  "mass_scope": "published nominal YCB assigned mass, not a new weighing",
+  "nominal_source": "https://publications.ri.cmu.edu/storage/publications/pub_files/2015/8/ycb_journal_v26.pdf",
+  "volume_mm3": 637932.7291474039,
+  "inertial_pos_m": [
+    -0.0003661616354689848,
+    0.00023141570159016835,
+    -0.00201468540199361
+  ],
+  "fullinertia_kg_m2": [
+    0.001359312069989664,
+    0.0016206542889232096,
+    0.000408012196312902,
+    9.491292503670566e-06,
+    -1.6406173166619755e-05,
+    -4.8182184519141944e-05
+  ],
+  "grasp_center_mm": [
+    0.0,
+    -0.13949966430664062,
+    0.0
+  ],
+  "grip_half_mm": [
+    47.08100203424692,
+    22.239500045776367,
+    88.00749946567521
+  ],
+  "grip_width_mm": 44.479000091552734,
+  "width_within_62mm": true,
+  "initial_clamp_N": 14,
+  "faces": 16384,
+  "watertight": true,
+  "repair_removed_patch_diameter_mm": [],
+  "hausdorff_certificate": {
+    "forward": {
+      "passed": false,
+      "reason": "bounded certificate memory cap",
+      "depth": 4
+    },
+    "reverse": {
+      "passed": false,
+      "reason": "bounded certificate memory cap",
+      "depth": 4
+    }
+  },
+  "reduced_and_repair_gate_passed": false,
+  "face_budget_passed": false,
+  "coacd_parts": [
+    "coll_00.stl"
+  ],
+  "preparation_note": "If reduction certificate fails, original repaired surface retained; face-budget gate honestly UNPASSED",
+  "script_sha256": "d0db87a385cfc5b54d71d4310ca356d444b8bbed78c9eed27e0719a58d1f3b22",
+  "input_sha256": "ab38a368a2de500f57b005ed6b2a8e0ef00193c70f1945638e68f46f8a96615c",
+  "sha256": {
+    "original.stl": "a3783a584437f9fce10c3733be59a1d05855f9018943f8b30098539bbe3de4ce",
+    "repaired_original.stl": "a3783a584437f9fce10c3733be59a1d05855f9018943f8b30098539bbe3de4ce",
+    "coll_00.stl": "0a27da053c7520f15d4468436cd41b0503617a6df087ee3ce3747f3ce0935572"
+  },
+  "grip_width_scope": "original vertex bounds in actual 20.2mm x/z pad footprint, NOT global bbox",
+  "global_bbox_extent_mm": [
+    94.16200256347656,
+    49.49599838256836,
+    176.01499938964844
+  ],
+  "grip_patch_half_y_mm": [
+    22.438433415657983,
+    22.040566675894752
+  ]
+}

@@ -79,3 +79,6 @@ extern "C" __global__ void damped_patch_pairs(int count,const int*ids,const int*
 extern "C" __global__ void damped_patch_with_diagonal(int count,const int*ids,const int*loc,const int*slot,const float*grad,const float*vol,const float*mu,const float*lam,const float*q,float*K,float*energy,float*jac,int enabled,const double* previous,const int* tet,const int* mat,float eta,float* elastic_diag){
  patch_tangent<true>(count,ids,loc,slot,grad,vol,mu,lam,q,K,energy,jac,enabled,previous,tet,mat,eta,elastic_diag);
 }
+
+// Separate entry points preserve the six-tet compiler path.
+#include "prism_tangent.cuh"

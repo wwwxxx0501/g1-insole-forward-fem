@@ -22,6 +22,7 @@ namespace tactile {
 // The far field of the undeformed film is retained in baseline_T.
 struct LocalHall {
  int tiles{};const int *order{},*start{},*size{},*ptr{},*chips{};
- float3 *rest{},*rest_moment{},*baseline_T{};
+ float3 *rest{},*rest_moment{},*baseline_T{},*partials{};
+ const int *chip_offsets{},*chip_entries{};
 };
 }

@@ -5,7 +5,8 @@ import numpy as np
 
 
 def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
-def assemble(X,T,fixed,mat,faces,rule,u,old,pose,prev,anchor,scale,cal,chain=None,geometry=None,dt_s=.001,traction_provider=None,box_half=None,box_edge=.5):
+def assemble(X,T,fixed,mat,faces,rule,u,old,pose,prev,anchor,scale,cal,chain=None,geometry=None,dt_s=.001,traction_provider=None,box_half=None,box_edge=.5,extra_contact_forces=None,diagnostics=None,fbar_width=6,experimental_fbar_stab_alpha=0.0):
+    if fbar_width not in (3,6):raise ValueError("invalid F-bar width")
     box_core=np.array([6.,2.5,10.] if box_half is None else box_half,dtype=float)-box_edge
     if (box_core<0).any():raise ValueError("invalid rounded box dimensions")
     edges=X[T[:,1:]]-X[T[:,:1]]
@@ -14,13 +15,21 @@ def assemble(X,T,fixed,mat,faces,rule,u,old,pose,prev,anchor,scale,cal,chain=Non
     g=np.concatenate([-g.sum(1)[:,None,:],g],axis=1)
     I=np.eye(3);F=I+np.einsum('tai,taj->tij',u[T],g);prior=I+np.einsum('tai,taj->tij',old[T],g)
     J=np.linalg.det(F);assert np.min(J)>0
-    Vp=V.reshape(-1,6);Jp=J.reshape(-1,6);jb=np.repeat((Vp*Jp).sum(1)/Vp.sum(1),6)
+    if diagnostics is not None:
+        from independent import jacobian_stats
+        diagnostics.update(jacobian_stats(J,V,fbar_width))
+    Vp=V.reshape(-1,fbar_width);Jp=J.reshape(-1,fbar_width);jb=np.repeat((Vp*Jp).sum(1)/Vp.sum(1),fbar_width)
     nu=np.where(mat,cal['film_nu'],cal['bulk_nu'])
     mu=scale*np.where(mat,cal['film_E_MPa'],cal['bulk_E_MPa'])/(2*(1+nu));lam=2*mu*nu/(1-2*nu)
     cof=J[:,None,None]*np.linalg.inv(F).transpose(0,2,1);tr=(F**2).sum((1,2));s=(jb/J)**(2/3)
-    mean=(V*(mu*(s*tr/3-1)+lam*np.log(jb))).reshape(-1,6).sum(1)/(Vp*Jp).sum(1)
+    mean=(V*(mu*(s*tr/3-1)+lam*np.log(jb))).reshape(-1,fbar_width).sum(1)/(Vp*Jp).sum(1)
     inv=np.zeros_like(J);low=J<.5;y=2*J[low]-1;inv[low]=-5*mu[low]*(2*y*np.log(2*J[low])+y*y/(2*J[low]))
-    P=(mu*s)[:,None,None]*F+(np.repeat(mean,6)+inv-mu*s*tr/(3*J))[:,None,None]*cof
+    P=(mu*s)[:,None,None]*F+(np.repeat(mean,fbar_width)+inv-mu*s*tr/(3*J))[:,None,None]*cof
+    if experimental_fbar_stab_alpha:
+        from independent import stab_response
+        if fbar_width != 6:
+            raise ValueError("stabilization requires six tets")
+        P += stab_response(F,V,lam,experimental_fbar_stab_alpha)[1]
     Cd=F.transpose(0,2,1)@F-prior.transpose(0,2,1)@prior
     eta_dt=cal['bulk_E_MPa']/(2*(1+cal['bulk_nu']))*(.1/(2*np.pi*140))/dt_s
     P+=(~mat.astype(bool))[:,None,None]*eta_dt*(F@Cd)
@@ -98,6 +107,8 @@ def assemble(X,T,fixed,mat,faces,rule,u,old,pose,prev,anchor,scale,cal,chain=Non
             correction=(2*potential[:,k]*mgrad[:,slot])[:,None]*(edge@R)
             tr[:,-3+a]+=correction;tr[:,-3+b]-=correction
         result+=tr.sum((0,1));np.add.at(nodal,ix.ravel(),-np.einsum('fqa,fqi->fai',w[:,:,:3],tr).reshape(-1,3))
+    if extra_contact_forces is not None:
+        nodal-=extra_contact_forces;result+=extra_contact_forces.sum(0)
     free=nodal[~fixed]
     return np.linalg.norm(free,axis=1).max(),np.linalg.norm(free),J.min(),result
 

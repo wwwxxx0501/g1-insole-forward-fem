@@ -1,4 +1,6 @@
 #include <cstddef>
+#include "unified/cpp/runtime/pure_options.h"
+#include "unified/cpp/runtime/mesh_column_seed.cuh"
 #include <cstdio>
 #include <cstring>
 // Single-target v11 pilot. MuJoCo owns each plugin's committed displacement.
@@ -38,23 +40,26 @@ extern "C" int native_nonlinear_profiled(const Layout*,const void*,LinearMemory*
 extern "C" __global__ void fan_rule_cache32(int,int,const int*,const double*,const double*,const double*,int,const double*,const double*,double*,double*,double,double);
 extern "C" __global__ void fan_rule_cache(int,int,const int*,const double*,const double*,const double*,int,const double*,const double*,double*,double*,double,double);
 extern "C" cudaError_t local_readout(tactile::LocalHall,FilmDipoleView,const float3*,int,float3*,cudaStream_t);
+extern "C" int static_mesh_proximal_path(const Layout*,const void*,LinearMemory*,NewtonLog*,cudaStream_t,int,SearchScratch*,double*);
 namespace {
 void cuda_ok(cudaError_t r){if(r!=cudaSuccess)throw std::runtime_error(cudaGetErrorString(r));}
 struct Pilot {
  std::unique_ptr<tactile::mesh::ContextOwner> mesh_context;
- std::string mesh_error;int mesh_environment_policy=-1;
+ std::string mesh_error;int mesh_environment_policy=-1,pure_pose4_count=0;
+ bool cutoff_guard=false;float film_peak_mm=0.f;
  tactile::LocalHall local_hall{};LinearMemory pair_linear{};cudaGraphExec_t pair_exec{};int pair_calls{};
  SearchScratch search_scratch;bool enable_soc=false,lean_output=false,trace_pending=false;
  double timestep=0.;bool profiling=false,plane_local_seed=false;tactile::StepTimes times;
  tactile::FilmSource source{5.6891f,1.f,0.f,0.f,{.3624f,0.f,0.f,.3624f,0.f,0.f},0};
  int hall_stride=1,last_field_step=-1,field_count=0,field_call=-1;
  bool rotate_history=false,just_committed=false;unsigned materialized_views=0;bool native_observation_only=false,resident=false,history_ready=false;
+ double* mesh_column_base{};
  double predictor_radius_mm{};double* older{};double* competing{};int seed_scheme{};bool velocity_valid=false;
  // Continuation never rewrites a pinned buffer while its H2D is in flight.
  struct SubstepUpload { double next[12],last[12],prior[12],links[3][24*12]; };
- struct Output {SubstepUpload substep[12];double pose[12],prior_pose[12],link_now[24*12],link_old[24*12];double wrench[6],links[24*6];float field[336];int invalid;};
+ struct Output {SubstepUpload substep[12];double pose[12],prior_pose[12],link_now[24*12],link_old[24*12];double wrench[6],links[24*6];float field[336];int invalid;float peak_squared;};
  Output* staging{};cudaEvent_t join{};bool queued=false,submitted_field=false,recover_iterate=false;double initial_seed[3]{};int joined_steps{},join_retries{},primary_exit_code{},primary_failed_rounds{};
- ~Pilot(){if(fan_cache)cudaFree(fan_cache);if(wrench_partial)cudaFree(wrench_partial);if(link_partial)cudaFree(link_partial);if(competing)cudaFree(competing);if(older)cudaFree(older);if(staging)cudaFreeHost(staging);if(join)cudaEventDestroy(join);}
+ ~Pilot(){if(mesh_column_base)cudaFree(mesh_column_base);if(fan_cache)cudaFree(fan_cache);if(wrench_partial)cudaFree(wrench_partial);if(link_partial)cudaFree(link_partial);if(competing)cudaFree(competing);if(older)cudaFree(older);if(staging)cudaFreeHost(staging);if(join)cudaEventDestroy(join);}
  size_t grid_upload_bytes=0,grid_download_bytes=0;
  std::vector<double> last_field;
  HallBindings hall{};int chips=9;std::vector<double> axes;int emitted=-1,invalid=0;Layout a{};OrderedTangent tangent{};LinearMemory mem{};cudaStream_t stream{};NewtonLog trace{},primary_failed_trace{};
@@ -63,6 +68,43 @@ struct Pilot {
  std::vector<int> links;std::vector<double> link_poses,link_cache,link_intermediate,link_wrenches;
  std::vector<double> cached_state;bool bound=false,valid=false;int calls=0,retries=0,failed_attempts=0;
 };
+// G1 has no peer term. Reuse one word of its idle peer workspace. Reduction
+// uses nonnegative floats (monotone bit order), one atomic per warp.
+__global__ void film_max_squared(int nt,const int4* tet,const float3* u,unsigned* result){
+ int i=blockIdx.x*blockDim.x+threadIdx.x;
+ float peak=0.f;
+ if(i<nt){
+  int4 t=tet[i];
+  int ids[4]={t.x,t.y,t.z,t.w};
+  for(int v:ids){
+   float3 a=u[v];
+   peak=fmaxf(peak,a.x*a.x+a.y*a.y+a.z*a.z);
+  }
+ }
+ for(int offset=16;offset;offset/=2)peak=fmaxf(peak,__shfl_down_sync(0xffffffff,peak,offset));
+ if((threadIdx.x&31)==0)atomicMax(result,__float_as_uint(peak));
+}
+constexpr float excursion_mm=8.f; // empirical large-motion policy, not a shell clearance
+cudaError_t stage_excursion(Pilot& p,float* host){
+ auto& h=p.hall;
+ auto* word=reinterpret_cast<unsigned*>(h.scratch_other);
+ auto rc=cudaMemsetAsync(word,0,sizeof(unsigned),p.stream);
+ if(rc!=cudaSuccess)return rc;
+ film_max_squared<<<(h.nt+127)/128,128,0,p.stream>>>(h.nt,h.tet,h.u,word);
+ return cudaMemcpyAsync(host,word,sizeof(float),cudaMemcpyDeviceToHost,p.stream);
+}
+cudaError_t guarded_local(Pilot& p,FilmDipoleView src,RelativePose I){
+ auto& h=p.hall;
+ float squared=0.f;
+ auto rc=stage_excursion(p,&squared);
+ if(rc!=cudaSuccess)return rc;
+ rc=cudaStreamSynchronize(p.stream);
+ if(rc!=cudaSuccess)return rc;
+ p.cutoff_guard=squared>excursion_mm*excursion_mm;
+ p.film_peak_mm=std::sqrt(squared);
+ if(p.cutoff_guard)return single_readout(src,I,h.sensors,p.chips,h.scratch_self,h.out,p.stream);
+ return local_readout(p.local_hall,src,h.sensors,p.chips,h.out,p.stream);
+}
 // Normal output is exactly six doubles per pad, plus the field on sampling
 // frames. A failed numerical certificate invalidates the wrench before delivery.
 __global__ void certify_wrench(const int* status,const int* invalid,double* wrench){
@@ -246,6 +288,11 @@ __global__ void project_seed(Layout a,const double* guess,double* out,bool press
 __global__ void mark_touching_faces(Layout a,const double* gaps){
  int face=blockIdx.x*blockDim.x+threadIdx.x;if(face>=a.nface)return;
  if(gaps[face]>a.dh_mm+1.e-9)return;
+ if(a.mesh_pure_ipc){
+  auto*c=reinterpret_cast<const tactile::mesh::DeviceContext*>(static_cast<unsigned long long>(a.shape[1]));
+  for(int k=0;k<3;k++){double q=0.;for(int j=0;j<3;j++)q+=fabs(c->prim_nodal[9*face+3*k+j]);if(q>0.)atomicExch(a.contact_nodes+a.tri[3*face+k],1);}
+  return;
+ }
  for(int j=0;j<a.order;j++){
   int k=face*a.order+j;
   if(a.weights[4*k+3]>0. && a.scalars[3*k+2]>0.){
@@ -305,15 +352,21 @@ __global__ void wrench_finish(int n,const double* p,double* out){
  if(!t)out[c]=w[0];
 }
 #include "wrench32.cuh"
+__global__ void exact_wrench_finish(const double*shape,int faces,double*out){
+ auto*c=reinterpret_cast<const tactile::mesh::DeviceContext*>(static_cast<unsigned long long>(shape[1]));if(!c->exact_ipc)return;int j=threadIdx.x;if(j<6){double sum=0;for(int f=0;f<faces;f++)sum+=c->prim_wrench[6*f+j];out[j]+=j<3?sum:.001*sum;}
+}
 void accumulate_wrench(Pilot& p,const Layout& a){
+ if(a.mesh_pure_ipc){cudaMemsetAsync(p.dev_wrench,0,6*sizeof(double),p.stream);exact_wrench_finish<<<1,32,0,p.stream>>>(a.shape,a.nface,p.dev_wrench);return;}
  if(a.fast_witness && p.compensated_wrench){
   auto* partial=reinterpret_cast<wrench32::Sum*>(p.wrench_partial);
   wrench32::tiles<<<dim3(p.wrench_tiles,6),128,0,p.stream>>>(a.nface*a.order,a.order,p.mem.gaps,a.dh_mm+1.e-9,a.force,a.point,partial);
   wrench32::finish<<<6,128,0,p.stream>>>(p.wrench_tiles,partial,p.dev_wrench);
+  if(a.mesh_exact_ipc)exact_wrench_finish<<<1,32,0,p.stream>>>(a.shape,a.nface,p.dev_wrench);
   return;
  }
  wrench_tiles<<<dim3(p.wrench_tiles,6),128,0,p.stream>>>(a.order*a.nface,a.order,p.mem.gaps,a.dh_mm+1.e-9,a.force,a.point,p.wrench_partial);
  wrench_finish<<<6,128,0,p.stream>>>(p.wrench_tiles,p.wrench_partial,p.dev_wrench);
+ if(a.mesh_exact_ipc)exact_wrench_finish<<<1,32,0,p.stream>>>(a.shape,a.nface,p.dev_wrench);
 }
 void world_pose(const mjData* d,const Pilot& p,double* pose,double* origin,int geom=-1){
  if(geom<0)geom=p.target;
@@ -394,6 +447,194 @@ void launch_prepared(Pilot& p,mjData* d,const mjModel* m,int i){
     cuda_ok(cudaMemcpyAsync(p.staging->links,owners+nq,p.links.size()*6*sizeof(double),cudaMemcpyDeviceToHost,p.stream));
    }
  }
+struct PlanePose { double v[12]; };
+
+static PlanePose plane_path_pose(const double* old, const double* goal, double t) {
+ PlanePose p{};
+ if(t==0. || t==1.) {std::copy_n(t==0.?old:goal,12,p.v);return p;}
+ double qa[4],qb[4],q[4],ta[3],tb[3],origin[3];
+ mju_mat2Quat(qa,old);mju_mat2Quat(qb,goal);
+ double dot=mju_dot(qa,qb,4);
+ if(dot<0.){for(double& a:qb)a=-a;dot=-dot;}
+ const double theta=std::acos(std::clamp(dot,0.,1.));
+ const double wa=theta<1e-8?1.-t:std::sin((1.-t)*theta)/std::sin(theta);
+ const double wb=theta<1e-8?t:std::sin(t*theta)/std::sin(theta);
+ for(int k=0;k<4;k++)q[k]=wa*qa[k]+wb*qb[k];
+ mju_normalize4(q);mju_quat2Mat(p.v,q);
+ mju_mulMatVec3(ta,old,old+9);mju_mulMatVec3(tb,goal,goal+9);
+ for(int k=0;k<3;k++)origin[k]=(1.-t)*ta[k]+t*tb[k];
+ mju_mulMatTVec3(p.v+9,p.v,origin);
+ return p;
+}
+
+__global__ void seed_plane_segment(Layout a,const double* accepted,PlanePose from,PlanePose to,double* trial) {
+ int k=blockIdx.x*blockDim.x+threadIdx.x;if(k>=a.nf)return;
+ int i=a.free_id[k],top=a.column_top[i];double y[3],r[3]={},d0=0.,d1=0.;
+ for(int j=0;j<3;j++){
+  y[j]=a.X[3*i+j]+accepted[3*i+j];
+  double h=a.X[3*top+j]+accepted[3*top+j];
+  d0+=from.v[6+j]*(h-from.v[9+j]);d1+=to.v[6+j]*(h-to.v[9+j]);
+ }
+ for(int j=0;j<3;j++)for(int h=0;h<3;h++)r[j]+=from.v[3*j+h]*(y[h]-from.v[9+h]);
+ if(a.kind==tactile::Mesh){
+  tactile::V surface{};
+  for(int j=0;j<3;j++)surface[j]=a.X[3*top+j]+accepted[3*top+j];
+  tactile::Shape mesh{tactile::Mesh,0.,a.shape[1],0.,{}};
+  d0=tactile::distance_normal(mesh,tactile::link_local(from.v,surface)).d;
+  d1=tactile::distance_normal(mesh,tactile::link_local(to.v,surface)).d;
+ }
+ double s=fmin(1.,fmax(0.,(fmin(d0,d1)-a.dh_mm)/2.));
+ // G1 profile coordinates in mm above the basal datum.
+ double w=fmin(1.,fmax(0.,a.X[3*i+2]/a.X[3*top+2]))*(1.-s*s*(3.-2.*s));
+ for(int j=0;j<3;j++){
+  double delta=to.v[9+j]-y[j];
+  for(int h=0;h<3;h++)delta+=to.v[3*h+j]*r[h];
+  trial[3*i+j]=accepted[3*i+j]+w*delta;
+ }
+}
+
+void check_capacity(Pilot& p,int side);
+
+// Validate the thickness coordinate once. Fixed nodes can start at different
+// heights in different columns (for example, a recessed region of the PCB).
+static void bind_mesh_columns(Pilot& p,const Layout& a){
+ const int n=p.nfull;
+ if(!a.column_top || !a.X || !a.free_id)throw std::invalid_argument("missing G1 material column map");
+ std::vector<double> X(3*n),base(n,-INFINITY);
+ std::vector<int> top(n),free(a.nf),tri(3*a.nface);
+ cuda_ok(cudaMemcpy(X.data(),a.X,3*n*sizeof(double),cudaMemcpyDeviceToHost));
+ cuda_ok(cudaMemcpy(top.data(),a.column_top,n*sizeof(int),cudaMemcpyDeviceToHost));
+ cuda_ok(cudaMemcpy(free.data(),a.free_id,a.nf*sizeof(int),cudaMemcpyDeviceToHost));
+ cuda_ok(cudaMemcpy(tri.data(),a.tri,tri.size()*sizeof(int),cudaMemcpyDeviceToHost));
+ std::vector<bool> fixed(n,true),surface(n,false);
+ for(int i:free){if(i<0 || i>=n || !fixed[i])throw std::invalid_argument("invalid free material node");fixed[i]=false;}
+ for(int i:tri){if(i<0 || i>=n)throw std::invalid_argument("invalid skin triangle");surface[i]=true;}
+ for(int i=0;i<n;i++){
+  int t=top[i];
+  if(t<0 || t>=n || !surface[t] || top[t]!=t || (surface[i] && i!=t) ||
+     X[3*i]!=X[3*t] || X[3*i+1]!=X[3*t+1] || !std::isfinite(X[3*i+2]) || X[3*i+2]>X[3*t+2])
+   throw std::invalid_argument("invalid G1 upper surface of material column");
+  if(fixed[i])base[t]=std::max(base[t],X[3*i+2]);
+ }
+ for(int i:free)
+  if(!std::isfinite(base[top[i]]) || X[3*i+2]<=base[top[i]])
+   throw std::invalid_argument("G1 column requires a fixed base below its free nodes");
+ cuda_ok(cudaMalloc(&p.mesh_column_base,n*sizeof(double)));
+ cuda_ok(cudaMemcpy(p.mesh_column_base,base.data(),n*sizeof(double),cudaMemcpyHostToDevice));
+}
+
+// All upper surface material points retain their coordinates in the target
+// frame. The same transform vanishes at the highest fixed layer of each column.
+__global__ void seed_mesh_segment(Layout a,const double* accepted,const double* base,
+                                  PlanePose from,PlanePose to,double* trial){
+ int k=blockIdx.x*blockDim.x+threadIdx.x;if(k>=a.nf)return;
+ int i=a.free_id[k],t=a.column_top[i];tactile::V y{};
+ for(int j=0;j<3;j++)y[j]=a.X[3*i+j]+accepted[3*i+j];
+ auto delta=tactile::mesh_column_increment(y,base[t],a.X[3*t+2]+accepted[3*t+2],
+                                           a.X[3*i+2],a.X[3*t+2],i==t,from.v,to.v);
+ for(int j=0;j<3;j++)trial[3*i+j]=accepted[3*i+j]+delta[j];
+}
+
+static int recover_static_mesh(Pilot& p,int side,const double* prior,const double* end,size_t bytes,
+                               std::chrono::steady_clock::time_point deadline){
+ if(!p.competing)cuda_ok(cudaMalloc(&p.competing,bytes+9*sizeof(double)));
+ Layout eq=p.a;eq.fast_witness=false;eq.plane_merit=true;
+ PlanePose start{},goal{};std::copy_n(prior,12,start.v);std::copy_n(end,12,goal.v);
+ cuda_ok(cudaMemcpyAsync(p.mem.comm,p.a.previous,bytes,cudaMemcpyDeviceToDevice,p.stream));
+ seed_mesh_segment<<<(eq.nf+127)/128,128,0,p.stream>>>(eq,p.a.previous,p.mesh_column_base,start,goal,p.mem.comm);
+ cuda_ok(cudaMemcpyAsync((void*)eq.pose,end,12*sizeof(double),cudaMemcpyHostToDevice,p.stream));
+ int ms=std::chrono::duration_cast<std::chrono::milliseconds>(deadline-std::chrono::steady_clock::now()).count();
+ if(ms<=0)return 8;
+ ++p.retries;
+ int proximal=static_mesh_proximal_path(&eq,&p.tangent,&p.mem,&p.trace,p.stream,std::min(ms,65000),
+                                        &p.search_scratch,p.competing);
+ check_capacity(p,side);
+ if(!proximal)return 0;
+ ++p.failed_attempts;
+ if(proximal!=2 && proximal!=5 && proximal!=6 && proximal!=7 && proximal!=8)return proximal;
+ cuda_ok(cudaMemcpyAsync(p.competing,p.a.previous,bytes,cudaMemcpyDeviceToDevice,p.stream));
+
+ double at=0.,stride=1.;int status=6;
+ for(int attempt=0;at<1. && attempt<40 && stride>=1./256.;++attempt){
+  int left=std::chrono::duration_cast<std::chrono::milliseconds>(deadline-std::chrono::steady_clock::now()).count();
+  if(left<=0)return 8;
+  double t=std::min(1.,at+stride);
+  PlanePose from=plane_path_pose(prior,end,at),to=plane_path_pose(prior,end,t);
+  if(at==0.)std::copy_n(prior,12,from.v);
+  if(t==1.)std::copy_n(end,12,to.v);
+  cuda_ok(cudaMemcpyAsync(p.mem.comm,p.competing,bytes,cudaMemcpyDeviceToDevice,p.stream));
+  seed_mesh_segment<<<(eq.nf+127)/128,128,0,p.stream>>>(eq,p.competing,p.mesh_column_base,from,to,p.mem.comm);
+  cuda_ok(cudaMemcpyAsync((void*)eq.pose,to.v,sizeof(to.v),cudaMemcpyHostToDevice,p.stream));
+  ++p.retries;
+  status=native_nonlinear_workspace(&eq,&p.tangent,&p.mem,&p.trace,p.stream,std::min(left,18000),
+                                     p.profiling?&p.times:nullptr,&p.search_scratch,false);
+  check_capacity(p,side);
+  if(status==0){
+   if(t==1.)return 0;
+   at=t;stride=std::min(1.-at,stride*1.6);
+   cuda_ok(cudaMemcpyAsync(p.competing,p.mem.comm,bytes,cudaMemcpyDeviceToDevice,p.stream));
+  }else{
+   ++p.failed_attempts;
+   if(status!=2 && status!=5 && status!=6 && status!=7 && status!=8)return status;
+   stride*=.5;
+  }
+ }
+ return status?status:6;
+}
+
+
+static int recover_g1_path(Pilot& p,int side,const double* prior,const double* end,size_t bytes,
+                              std::chrono::steady_clock::time_point deadline) {
+ if(!p.competing)cuda_ok(cudaMalloc(&p.competing,bytes+9*sizeof(double)));
+ cuda_ok(cudaMemcpyAsync(p.competing,p.a.previous,bytes,cudaMemcpyDeviceToDevice,p.stream));
+ double at=0.,step=.5;int rc=6;bool endpoint=false;
+ Layout eq=p.a;eq.fast_witness=false;
+ const bool graph=p.search_scratch.graph_enabled;
+ p.search_scratch.graph_enabled=false;
+ for(int attempt=0;attempt<18 && step>=1./128.;++attempt){
+  int ms=std::chrono::duration_cast<std::chrono::milliseconds>(deadline-std::chrono::steady_clock::now()).count();
+  if(ms<=0){rc=8;break;}
+  double t=std::min(1.,at+step);
+  PlanePose last=plane_path_pose(prior,end,at),next=plane_path_pose(prior,end,t);
+  cuda_ok(cudaMemcpyAsync(p.mem.comm,p.competing,bytes,cudaMemcpyDeviceToDevice,p.stream));
+  if(eq.mesh_pure_ipc){
+   if(at==0.)std::copy_n(prior,12,last.v);
+   if(t==1.)std::copy_n(end,12,next.v);
+   seed_mesh_segment<<<(eq.nf+127)/128,128,0,p.stream>>>(eq,p.competing,p.mesh_column_base,last,next,p.mem.comm);
+  }else{
+   seed_plane_segment<<<(eq.nf+127)/128,128,0,p.stream>>>(eq,p.competing,last,next,p.mem.comm);
+  }
+  cuda_ok(cudaMemcpyAsync((void*)eq.pose,next.v,12*sizeof(double),cudaMemcpyHostToDevice,p.stream));
+  ++p.retries;
+  rc=native_nonlinear_workspace(&eq,&p.tangent,&p.mem,&p.trace,p.stream,std::min(30000,ms),p.profiling?&p.times:nullptr,&p.search_scratch,false);
+  if(p.mesh_context)check_capacity(p,side);
+  if(rc==0){
+   if(t==1.){endpoint=true;break;}
+   at=t;cuda_ok(cudaMemcpyAsync(p.competing,p.mem.comm,bytes,cudaMemcpyDeviceToDevice,p.stream));
+  }else{
+   ++p.failed_attempts;
+   if(rc!=2 && rc!=5 && rc!=6 && rc!=7 && rc!=8)break;
+   step*=.5;
+  }
+ }
+ p.search_scratch.graph_enabled=graph;
+ return endpoint?0:(rc?rc:6);
+}
+
+struct SolverRejection : std::runtime_error {
+ int status,side;
+ SolverRejection(int code,int pad,const std::string& why):std::runtime_error(why),status(code),side(pad){}
+};
+void check_capacity(Pilot& p,int side){
+ if(!p.mesh_context)return;
+ unsigned long long key;
+ cuda_ok(cudaMemcpyAsync(&key,p.mesh_context->host.first_overflow,sizeof(key),cudaMemcpyDeviceToHost,p.stream));
+ cuda_ok(cudaStreamSynchronize(p.stream));
+ if(key!=~0ull){
+  const char* kinds[]={"unknown","PairSlots=8","FaceCandidates=256","PureMaxPerFace=512","Pure friction list","exact primitive keys"};
+  throw SolverRejection(11,side,std::string(kinds[key&255])+" overflow on pad face "+std::to_string(key>>8)+". Inspect local feature density and certified geometry.");
+ }
+}
 void evaluate_one(const mjModel* m,mjData* d,int i,int flags,bool submit_only=false,bool stage_only=false){
  auto& p=ctx(d,i);if(!p.bound)return;
  const int n=3*p.nfull;double* state=d->plugin_state+m->plugin_stateadr[i];const int state_size=m->plugin_statenum[i];double pose[12],origin[3];world_pose(d,p,pose,origin);
@@ -479,14 +720,18 @@ void evaluate_one(const mjModel* m,mjData* d,int i,int flags,bool submit_only=fa
   const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(170);
   auto solve=[&](){
    int ms=std::chrono::duration_cast<std::chrono::milliseconds>(deadline-std::chrono::steady_clock::now()).count();
-   return native_nonlinear_workspace(&p.a,&p.tangent,&p.mem,&p.trace,p.stream,ms,p.profiling?&p.times:nullptr,&p.search_scratch,p.enable_soc);
+   int status=native_nonlinear_workspace(&p.a,&p.tangent,&p.mem,&p.trace,p.stream,ms,p.profiling?&p.times:nullptr,&p.search_scratch,p.enable_soc);
+   check_capacity(p,i);
+   return status;
   };
   int ret=solve();++p.calls;
   if(ret){
    ++p.failed_attempts;
+   const bool pure_continuation=tactile::pure_rigid_seed_enabled(p.a.mesh_pure_ipc);
+   if(p.a.mesh_pure_ipc && !pure_continuation)throw SolverRejection(ret,i,"pure IPC equilibrium rejected");
    // Rebuild spatial quadrature about the latest strictly admissible iterate.
    // Current pose and committed physical history stay fixed.
-   for(int retry=0;retry<2 && ret && ret!=8;++retry){
+   for(int retry=0;retry<(pure_continuation?0:2) && ret && ret!=8;++retry){
     ++p.retries;
     if(p.a.kind!=1 && p.a.kind!=tactile::Mesh){tactile::PhaseSpan geom(p.profiling?&p.times:nullptr,p.stream,tactile::Geometry);(p.a.fan_float?fan_rule_cache32:fan_rule_cache)<<<(p.a.nface+3)/4,128,0,p.stream>>>(p.a.nface,p.nrule,p.a.tri,p.a.X,p.mem.comm,p.a.pose,p.a.kind,p.a.shape,p.base_rule,(double*)p.a.weights,p.a.fan_seed_cache,p.a.dh_mm,p.a.fan_edge_band);}
     ret=solve();
@@ -495,9 +740,16 @@ void evaluate_one(const mjModel* m,mjData* d,int i,int flags,bool submit_only=fa
    // Intermediate target poses are a nonlinear continuation parameter. Keep the
    // previous physical displacement and previous physical pose fixed throughout.
    // Only the final endpoint can be committed to the MuJoCo history.
-   for(int div : {4,8}){
+   // Pure mode gets one bounded two-pose continuation, not an increased
+   // inner/outer iteration cap. Committed displacement, anchors and prior
+   // pose stay fixed; only the original endpoint may publish a wrench.
+   const bool pose_retry=std::getenv("TACTILE_PURE_POSE_RETRY") && !std::strcmp(std::getenv("TACTILE_PURE_POSE_RETRY"),"1");
+   const int divisions[2]={pure_continuation?2:4,pure_continuation?4:8};
+   for(int division=0;division<(pure_continuation && !pose_retry?1:2);++division){
+    const int div=divisions[division];
 
     if(!ret||ret==8)break;
+    if(pure_continuation && div==4)++p.pure_pose4_count;
     cuda_ok(cudaMemcpyAsync(p.mem.comm,p.a.previous,bytes,cudaMemcpyDeviceToDevice,p.stream));
     double qa[4],qb[4];mju_mat2Quat(qa,state+n);mju_mat2Quat(qb,pose);
     if(mju_dot(qa,qb,4)<0)for(double& v:qb)v=-v;
@@ -528,7 +780,11 @@ void evaluate_one(const mjModel* m,mjData* d,int i,int flags,bool submit_only=fa
      if(ret){++p.failed_attempts;break;}
     }
    }
-   if(ret)throw std::runtime_error("native continuation failed, status "+std::to_string(ret));
+   if(p.chips==112 && (p.a.kind==tactile::Plane || (p.a.kind==tactile::Mesh && p.mesh_environment_policy==0)) && (ret==2 || ret==5 || ret==6 || ret==7))
+    ret=recover_g1_path(p,i,state+n,pose,bytes,deadline);
+   if(p.mesh_column_base && (ret==2 || ret==5 || ret==6 || ret==7))
+    ret=recover_static_mesh(p,i,state+n,pose,bytes,deadline);
+   if(ret)throw SolverRejection(ret,i,"endpoint continuation failed, status "+std::to_string(ret));
   }
   accumulate_wrench(p,p.a);
   if(!p.links.empty()){
@@ -553,6 +809,7 @@ void evaluate_one(const mjModel* m,mjData* d,int i,int flags,bool submit_only=fa
 // Both MuJoCo passive callbacks consume the same accepted two-pad solution.
 int submit_pair(const mjModel* m,mjData* d){
  Pilot* pads[]={&ctx(d,0),&ctx(d,1)};
+ for(auto*p:pads)if(p->a.mesh_pure_ipc)return 0;
  for(auto* p:pads)if(!p->resident || !p->search_scratch.graph_enabled || !p->staging || !p->bound || p->profiling)return 0;
  if(pads[0]->hall.nt!=pads[1]->hall.nt)return 0;
  bool batch=pads[0]->pair_linear.handle && pads[0]->chips==9;
@@ -600,7 +857,10 @@ int submit_pair(const mjModel* m,mjData* d){
   if(p.submitted_field){
    RelativePose identity{},rel{};identity.r[0]=identity.r[4]=identity.r[8]=1.f;
    auto view=[](const HallBindings& b){return FilmDipoleView{b.locations,b.moments,14*b.nt,b.ready};};
-   if(p.local_hall.tiles)cuda_ok(local_readout(p.local_hall,view(h),h.sensors,p.chips,h.out,p.stream));
+   if(p.local_hall.tiles){
+    cuda_ok(stage_excursion(p,&p.staging->peak_squared));
+    cuda_ok(local_readout(p.local_hall,view(h),h.sensors,p.chips,h.out,p.stream));
+   }
    else if(p.chips==112)cuda_ok(single_readout(view(h),identity,h.sensors,p.chips,h.scratch_self,h.out,p.stream));
    else{
     double src[3],dest[3],tmp[12];world_pose(d,p,tmp,dest);world_pose(d,other,tmp,src);
@@ -611,7 +871,7 @@ int submit_pair(const mjModel* m,mjData* d){
     }
     cuda_ok(paired_readout(view(h),view(other.hall),identity,rel,h.sensors,p.chips,h.scratch_self,h.scratch_other,h.out,p.stream));
    }
-   if(!p.lean_output)cuda_ok(cudaMemcpyAsync(&p.staging->invalid,h.invalid,sizeof(int),cudaMemcpyDeviceToHost,p.stream));
+   cuda_ok(cudaMemcpyAsync(&p.staging->invalid,h.invalid,sizeof(int),cudaMemcpyDeviceToHost,p.stream));
    cuda_ok(cudaMemcpyAsync(p.staging->field,h.out,3*p.chips*sizeof(float),cudaMemcpyDeviceToHost,p.stream));
   }
   if(p.queued){
@@ -623,7 +883,14 @@ int submit_pair(const mjModel* m,mjData* d){
  cuda_ok(cudaStreamWaitEvent(pads[0]->stream,pads[1]->join,0));cuda_ok(cudaStreamSynchronize(pads[0]->stream));
  bool success=pair_ready;bool accepted[2]{};
  for(int side=0;side<2;++side){auto* p=pads[side];if(!p->queued)continue;
+  if(p->mesh_context)check_capacity(*p,side);
   ++p->joined_steps;
+  // A failed film certificate must not be retried as a Newton failure.
+  // Both streams have joined. Reject before publishing either pad.
+  if(p->submitted_field && p->staging->invalid){
+   for(auto* q:pads){q->queued=false;q->valid=false;}
+   throw SolverRejection(12,side,"invalid magnetic source (graph): J or polar iteration");
+  }
   bool passed=false;
   if(p->lean_output){
    passed=std::isfinite(p->staging->wrench[0]);
@@ -651,6 +918,18 @@ int submit_pair(const mjModel* m,mjData* d){
   p.valid=true;std::copy_n(p.staging->wrench,6,p.wrench);
   if(!p.links.empty())std::copy_n(p.staging->links,p.links.size()*6,p.link_wrenches.begin());
   if(p.submitted_field && (success || p.chips==112)){
+   // Both streams joined. Discard speculative local output before publication.
+   if(p.local_hall.tiles){
+    p.film_peak_mm=std::sqrt(p.staging->peak_squared);
+    p.cutoff_guard=p.staging->peak_squared>excursion_mm*excursion_mm;
+    if(p.cutoff_guard){
+     auto& h=p.hall;
+     RelativePose I{};I.r[0]=I.r[4]=I.r[8]=1.f;
+     cuda_ok(single_readout({h.locations,h.moments,14*h.nt,h.ready},I,h.sensors,p.chips,h.scratch_self,h.out,p.stream));
+     cuda_ok(cudaMemcpyAsync(p.staging->field,h.out,3*p.chips*sizeof(float),cudaMemcpyDeviceToHost,p.stream));
+     cuda_ok(cudaStreamSynchronize(p.stream));
+    }
+   }
    p.last_field.resize(3*p.chips);
    for(int j=0;j<p.chips;++j)for(int a=0;a<3;++a){
     double value=0.;if(p.axes.empty())value=p.staging->field[3*j+a];
@@ -664,8 +943,59 @@ int submit_pair(const mjModel* m,mjData* d){
  }
  return int(accepted[0]) | (int(accepted[1])<<1);
 }
+// Pure Mesh uses host-driven Newton, even if a graph was requested. These
+// callbacks may read mjData but must not apply forces until BOTH solves join.
+// Each Pilot owns its stream, linear handles, history and continuation buffers.
+void evaluate_pure_pair(const mjModel* m,mjData* d){
+ auto& left=ctx(d,0);
+ auto& right=ctx(d,1);
+ const char* serial=std::getenv("TACTILE_SERIAL_PAD_SOLVES");
+ try{
+  if(serial && !std::strcmp(serial,"1")){
+   evaluate_one(m,d,0,0);
+   evaluate_one(m,d,1,0);
+  }else{
+   int device;
+   cuda_ok(cudaGetDevice(&device));
+   auto peer=std::async(std::launch::async,[m,d,device]{
+    cuda_ok(cudaSetDevice(device));
+    evaluate_one(m,d,1,0);
+   });
+   // A throwing left solve destroys the async future (joins the peer)
+   // before entering the handler. Preserve left-first error precedence.
+   evaluate_one(m,d,0,0);
+   peer.get();
+  }
+ }catch(...){
+  // No p.advance yet. Discard tentative fields, displacement and pose.
+  // Continuation can temporarily borrow previous_pose, never previous.
+  for(auto p:{&left,&right}){
+   p->valid=false;p->recover_iterate=false;p->emitted=-1;
+  }
+  for(int side=0;side<2;++side){
+   auto& p=ctx(d,side);
+   const auto bytes=3*p.nfull*sizeof(double);
+   const auto* prior=d->plugin_state+m->plugin_stateadr[side]+3*p.nfull;
+   if(p.history_ready){
+    cuda_ok(cudaMemcpyAsync(p.mem.comm,p.a.previous,bytes,cudaMemcpyDeviceToDevice,p.stream));
+    cuda_ok(cudaMemcpyAsync((void*)p.a.pose,prior,12*sizeof(double),cudaMemcpyHostToDevice,p.stream));
+    cuda_ok(cudaMemcpyAsync((void*)p.a.previous_pose,prior,12*sizeof(double),cudaMemcpyHostToDevice,p.stream));
+   }
+   cuda_ok(cudaStreamSynchronize(p.stream));
+  }
+  throw;
+ }
+}
 void evaluate(const mjModel* m,mjData* d,int i,int flags){
  const char* opt=std::getenv("DUAL_PAD");
+ if(i==0 && flags==mjPLUGIN_PASSIVE && (!opt || opt[0]=='1') &&
+    m->nplugin==2 && m->plugin[0]==m->plugin[1] &&
+    ctx(d,0).bound && ctx(d,1).bound &&
+    ctx(d,0).a.mesh_pure_ipc && ctx(d,1).a.mesh_pure_ipc){
+  evaluate_pure_pair(m,d);
+  evaluate_one(m,d,0,flags);
+  return;
+ }
  if(i==0 && flags==mjPLUGIN_PASSIVE && opt && opt[0]=='1' && m->nplugin==2 && m->plugin[0]==m->plugin[1] && ctx(d,0).bound && ctx(d,1).bound){
   int accepted=submit_pair(m,d);
   if(accepted){
@@ -686,6 +1016,15 @@ extern "C" int native_stage_times(mjData* d,int id,double* out){
  for(int i=0;i<2;++i){out[10+i]=p.times.host_solve_ms[i];out[12+i]=p.times.rounds[i];out[14+i]=p.times.linear_solves[i];out[16+i]=p.times.passes[i];}
  return 0;
 }
+// Standalone GPU phase ledger; the legacy19-word API remains unchanged.
+extern "C" int native_phase_times(mjData* d,int id,double* out){
+ auto& p=ctx(d,id);if(!p.profiling || !out)return 1;
+ p.times.collect();std::copy_n(p.times.gpu,tactile::PhaseCount,out);return 0;
+}
+// Three extra slots: CCD GPU ms, CCD enqueue-host ms, lagged-SPD sync-host ms.
+extern "C" int native_ccd_time_ms(mjData* d,int id,double* out){
+ auto& p=ctx(d,id);if(!p.profiling||!out)return 1;p.times.collect();out[0]=p.times.ccd_ms;out[1]=p.times.ccd_host_ms;out[2]=p.times.lagged_sync_ms;return 0;
+}
 extern "C" int chain_wrenches(mjData* d,int id,int count,double* w){
  auto& p=ctx(d,id);
  if(!w||int(p.links.size())!=count)return 1;
@@ -694,10 +1033,20 @@ extern "C" int chain_wrenches(mjData* d,int id,int count,double* w){
 
 // Called once at bind, never inside mj_step. Ownership is local to mjData;
 // pads targeting the same geom share immutable geometry without GPU globals.
-extern "C" int prepare_mesh_target(const mjModel* m,mjData* d,int id,int faces,int policy,double* shape){
+extern "C" int prepare_mesh_target_with_topology(const mjModel* m,mjData* d,int id,int faces,int policy,double* shape,const int*skin_tri){
  auto& p=ctx(d,id);
  try{
-  if(p.bound || faces<1 || !shape || p.chips!=9)throw std::runtime_error("mesh target requires an unbound FR3 pad");
+  if(p.target<0 || p.target>=m->ngeom || m->geom_type[p.target]!=mjGEOM_MESH || m->geom_dataid[p.target]<0)
+   throw std::invalid_argument("select a named mjGEOM_MESH target backed by a mesh asset");
+  const int body=m->geom_bodyid[p.target];
+  if(body!=0){
+   const double mass=m->body_mass[body];const auto* inertia=m->body_inertia+3*body;
+   if(!(mass>0.) || !std::isfinite(mass))throw std::invalid_argument("target body mass must be finite and positive in kg; set <inertial mass=...>");
+   for(int j=0;j<3;++j)if(!(inertia[j]>0.) || !std::isfinite(inertia[j]) || inertia[j]>(1.+1.e-10)*(inertia[(j+1)%3]+inertia[(j+2)%3]))
+    throw std::invalid_argument("target principal inertias must be finite, positive and obey the triangle inequality in kg m^2");
+  }
+  const bool static_g1=p.chips==112 && p.target>=0 && m->geom_type[p.target]==mjGEOM_MESH && m->geom_bodyid[p.target]==0 && policy==0;
+  if(p.bound || faces<1 || !shape || (p.chips!=9 && !static_g1))throw std::runtime_error("G1 mesh requires a world-fixed target with native contact disabled");
   if(policy!=0 && policy!=1 && policy!=2 && policy!=3)throw std::runtime_error("explicit mesh environment policy required");
   auto host=tactile::mesh::mesh_from_model(m,p.target);
   // policy 0: no native object/environment collision; policy 1: verified convex;
@@ -763,14 +1112,24 @@ extern "C" int prepare_mesh_target(const mjModel* m,mjData* d,int id,int faces,i
   if(!geometry)geometry=std::make_shared<tactile::mesh::DeviceOwner>(host);
   const char* curvature=std::getenv("TACTILE_MESH_CURVATURE_CAP");
   bool cap=!(curvature && !std::strcmp(curvature,"0"));
-  p.mesh_context=std::make_unique<tactile::mesh::ContextOwner>(geometry,faces,cap);
+  p.mesh_context=std::make_unique<tactile::mesh::ContextOwner>(geometry,faces,cap,skin_tri,static_g1);
   p.mesh_environment_policy=policy;
   std::fill_n(shape,6,0.);shape[1]=p.mesh_context->handle();p.mesh_error.clear();return 0;
  }catch(const std::exception& e){p.mesh_error=e.what();return -1;}
 }
+extern "C" int prepare_mesh_target(const mjModel*m,mjData*d,int id,int faces,int policy,double*shape){return prepare_mesh_target_with_topology(m,d,id,faces,policy,shape,nullptr);}
+// Bind-time read-only alias for optional untimed recording; no transfer or allocation.
+extern "C" unsigned long long mesh_exact_face_force_pointer(mjData*d,int id){
+ auto&p=ctx(d,id);return p.mesh_context&&p.mesh_context->host.exact_ipc?
+ reinterpret_cast<unsigned long long>(p.mesh_context->host.prim_nodal):0ull;
+}
 extern "C" int mesh_target_error(mjData* d,int id,char* dst,int capacity){
  auto& p=ctx(d,id);if(!dst||capacity<1)return -1;
  std::snprintf(dst,capacity,"%s",p.mesh_error.c_str());return 0;
+}
+extern "C" int mesh_recovery_counts(mjData* d,int id,int* counts){
+ if(!counts)return -1;
+ auto& p=ctx(d,id);counts[0]=p.search_scratch.pure_refresh32_count;counts[1]=p.pure_pose4_count;return 0;
 }
 extern "C" int mesh_target_info(mjData* d,int id,double* out){
  auto& p=ctx(d,id);if(!p.mesh_context||!out)return -1;
@@ -822,17 +1181,21 @@ extern "C" int mesh_contact_diagnostics(mjData* d,int id,double* out){
 }
 extern "C" int bind_pilot(const mjModel* m,mjData* d,int id,const Layout* a,const TangentBuffers* t,const LinearMemory* mem,const double* rule,int nrule,double* wr,cudaStream_t st,const double* seed,const double* pose){
  auto& p=ctx(d,id);
- if(!a||!mem||p.nfull!=mem->nfull||nrule<=0)return 1;
+ auto fail=[&](const char* reason){p.mesh_error=reason;return 1;};
+ if(!a||!mem||p.nfull!=mem->nfull||nrule<=0)return fail("provide matching FEM node counts and a positive quadrature order");
  if(a->kind==tactile::Mesh){
-  if(!p.mesh_context || m->geom_type[p.target]!=mjGEOM_MESH)return 1;
+  if(!p.mesh_context || m->geom_type[p.target]!=mjGEOM_MESH)return fail("prepare a named mjGEOM_MESH target before binding the pad");
   double shape[6];
   if(cudaMemcpy(shape,a->shape,sizeof(shape),cudaMemcpyDeviceToHost)!=cudaSuccess ||
-     shape[1]!=p.mesh_context->handle())return 1;
+     shape[1]!=p.mesh_context->handle())return fail("mesh handle mismatch: prepare the target for this mjData and pad");
  }
  const bool plane=a->kind==tactile::Plane;
  const int expected=a->kind==tactile::Mesh?tactile::mesh::PairSlots*nrule:plane?3:3*nrule+(a->kind==tactile::Box?2*(36+8)+3:0);
- if(a->order!=expected || (p.chips==112 && !plane && a->kind!=tactile::Sphere && a->kind!=tactile::Box) ||
-    (p.chips!=112 && plane))return 1;
+ if(a->order!=expected || (p.chips==112 && !plane && a->kind!=tactile::Sphere && a->kind!=tactile::Box && !(a->kind==tactile::Mesh && m->geom_bodyid[p.target]==0 && p.mesh_environment_policy==0)) ||
+    (p.chips!=112 && plane))return fail("incompatible quadrature or target: select FR3 object geometry or a G1 fixed world mesh with native contact disabled");
+ if(p.chips==112 && a->kind==tactile::Mesh && (!p.mesh_context->host.exact_ipc || p.mesh_context->host.pure_ipc)){
+  try{bind_mesh_columns(p,*a);}catch(const std::exception& e){return fail(e.what());}
+ }
  p.compensated_wrench=std::getenv("TACTILE_COMPENSATED_WRENCH")!=nullptr;
  if(!p.wrench_partial){
   p.wrench_tiles=std::min(128,(a->nface*a->order+127)/128);
@@ -846,7 +1209,7 @@ extern "C" int bind_pilot(const mjModel* m,mjData* d,int id,const Layout* a,cons
  const char* option=std::getenv("TACTILE_BOX_SOC");
  p.enable_soc=option && std::strcmp(option,"1")==0;
  // The public binding retains its original ABI prefix.
- p.timestep=m->opt.timestep;p.a={};std::memcpy(&p.a,a,offsetof(Layout,yeoh_bulk_MPa));p.tangent.base=*t;p.mem=*mem;p.base_rule=rule;p.nrule=nrule;p.dev_wrench=wr;p.stream=st;p.bound=true;p.valid=false;
+ p.timestep=m->opt.timestep;p.a={};std::memcpy(&p.a,a,offsetof(Layout,yeoh_bulk_MPa));p.a.mesh_exact_ipc=p.mesh_context && p.mesh_context->host.exact_ipc;p.a.mesh_pure_ipc=p.mesh_context && p.mesh_context->host.pure_ipc;p.a.mesh_pure_vf_curvature=std::getenv("TACTILE_PURE_VF_CURVATURE") && !std::strcmp(std::getenv("TACTILE_PURE_VF_CURVATURE"),"1");p.tangent.base=*t;p.mem=*mem;p.base_rule=rule;p.nrule=nrule;p.dev_wrench=wr;p.stream=st;p.bound=true;p.valid=false;
  const char* coupling=std::getenv("TACTILE_PLANE_TANGENT_COUPLING");
  if(plane && coupling){
   char* end=nullptr;double value=std::strtod(coupling,&end);
@@ -873,8 +1236,19 @@ extern "C" int bind_pilot(const mjModel* m,mjData* d,int id,const Layout* a,cons
 // Offline same-grid observer. The caller sets current/previous pose and
 // displacement in this pad's stream; a failed solve never commits history.
 // Graphs and their work buffers are owned by this pad's setup object until unbind.
+// Configure before analysis, including the optional Python-side pair warm-up.
+extern "C" int tactile_deterministic_solver(cudssConfig_t config){
+ if(!config)return -1;
+ int yes=1,actual=0;size_t written=0;
+ auto status=cudssConfigSet(config,CUDSS_CONFIG_DETERMINISTIC_MODE,&yes,sizeof(yes));
+ if(status!=CUDSS_STATUS_SUCCESS)return int(status);
+ status=cudssConfigGet(config,CUDSS_CONFIG_DETERMINISTIC_MODE,&actual,sizeof(actual),&written);
+ if(status!=CUDSS_STATUS_SUCCESS)return int(status);
+ return written==sizeof(actual) && actual==yes?0:-1;
+}
 extern "C" int bind_lagged_cholesky(mjData* d,int id,const LinearMemory* solver){
  auto& p=ctx(d,id);if(!p.bound || !solver || !solver->handle || solver->nnz<=0 || solver->nfull!=p.nfull)return -1;
+ if((p.a.mesh_pure_ipc || p.a.kind==tactile::CapsuleChain) && tactile_deterministic_solver(solver->config))return -1;
  p.search_scratch.lagged_spd=*solver;return 0;
 }
 extern "C" int lagged_cholesky_counts(mjData* d,int id,int* counts){
@@ -1034,7 +1408,7 @@ extern "C" int bind_finger_block_diagonal(mjData* d,const LinearMemory* matrix){
 }
 extern "C" int paired_linear_calls(mjData* d){return ctx(d,0).pair_calls;}
 extern "C" int prewarm_finger_graph(const mjModel* model,mjData* d,int id){
- auto& p=ctx(d,id);if(!p.bound || p.chips!=9)return -1;
+ auto& p=ctx(d,id);if(!p.bound || p.chips!=9)return -1;if(p.a.mesh_pure_ipc)return 0;
  if(p.a.kind==tactile::CapsuleChain){
   double origin[3];
   for(size_t j=0;j<p.links.size();++j)world_pose(d,p,p.link_poses.data()+12*j,origin,p.links[j]);
@@ -1125,7 +1499,27 @@ extern "C" int bind_local_hall(mjData* d,int id,int tiles,const int* order,const
     emit_film_source(h.nt,h.X,h.tet,h.grad,h.volume,h.rule,h.u,p.source,rest,moments,h.invalid,p.stream)!=cudaSuccess ||
     cudaEventRecord(h.ready,p.stream)!=cudaSuccess ||
     single_readout({rest,moments,14*h.nt,h.ready},I,h.sensors,p.chips,h.scratch_self,baseline,p.stream)!=cudaSuccess)return -2;
+ int invalid=0;
+ if(cudaMemcpyAsync(&invalid,h.invalid,sizeof(int),cudaMemcpyDeviceToHost,p.stream)!=cudaSuccess ||
+    cudaStreamSynchronize(p.stream)!=cudaSuccess || invalid)return -2;
  p.local_hall={tiles,order,starts,sizes,offsets,chips,rest,moments,baseline};
+ return 0;
+}
+extern "C" int bind_ordered_hall(mjData* d,int id,float3* partials,const int* offsets,const int* entries){
+ auto& bin=ctx(d,id).local_hall;
+ if(!bin.tiles || !partials || !offsets || !entries)return -1;
+ bin.partials=partials;bin.chip_offsets=offsets;bin.chip_entries=entries;return 0;
+}
+extern "C" int cutoff_guard_status(mjData* d,int id,double* peak){
+ auto& p=ctx(d,id);
+ if(!p.bound || !peak)return -1;
+ *peak=p.film_peak_mm;
+ return p.local_hall.tiles && p.cutoff_guard;
+}
+extern "C" int magnetic_contract(mjData* d,int id,int* local,int* polar){
+ auto& p=ctx(d,id);
+ if(!p.bound || !p.hall.nt || !local || !polar)return -1;
+ *local=p.local_hall.tiles!=0;*polar=p.source.polar_rotation;
  return 0;
 }
 extern "C" int configure_lean_output(mjData* d,int id,int enabled){
@@ -1166,6 +1560,13 @@ extern "C" int primary_lu_stats(SearchScratch&,int*);
 extern "C" int native_lu_stats(mjData* d,int id,int* out){
  auto& p=ctx(d,id);load_trace(p);return primary_lu_stats(p.search_scratch,out);
 }
+// Caller subtracts consecutive integer counters, which include retries.
+extern "C" int pilot_work_totals(mjData* d,int id,double* out){
+ auto& p=ctx(d,id);load_trace(p);auto& w=p.search_scratch;
+ out[0]=w.passes;out[1]=w.assessments;out[2]=w.rejected_trials;out[3]=w.linear_checks;
+ out[4]=w.last_defect;out[5]=w.peak_defect;w.peak_defect=0.;
+ return 0;
+}
 extern "C" int native_search_counts(mjData* d,int id,int* out){
  if(!out)return 1;
  load_trace(ctx(d,id));const auto& v=ctx(d,id).search_scratch;
@@ -1201,9 +1602,10 @@ extern "C" int configure_mesh_scan(mjData* data,int id,int linear){
  cudaMemsetAsync(p.mesh_context->host.faces,0,p.a.nface*sizeof(tactile::mesh::FaceCache),p.stream);
  return int(cudaMemcpyAsync(p.mesh_context->device,&p.mesh_context->host,sizeof(p.mesh_context->host),cudaMemcpyHostToDevice,p.stream));
 }
-extern "C" int inspect_mesh_contact(mjData* data,int id,double* out,const double* anchor){
+static int inspect_mesh_contact_path(mjData* data,int id,double* out,const double* anchor,int mode){
  auto& p=ctx(data,id);if(!p.bound||p.a.kind!=tactile::Mesh||!out)return -1;
  Layout a=p.a;a.u=p.mem.comm;
+ if(mode>=0){a.fast_witness=mode!=0;if(mode==1)a.element_offsets=nullptr;}
  if(anchor)cudaMemcpyAsync(a.anchor_offset,anchor,3*p.nfull*sizeof(double),cudaMemcpyDeviceToDevice,p.stream);
  if(equilibrium_mode(&a,p.mem.face_free,p.stream,nullptr)!=cudaSuccess)return -2;
  size_t at=0;auto copy=[&](const double* src,size_t n){auto e=cudaMemcpyAsync(out+at,src,n*sizeof(double),cudaMemcpyDeviceToDevice,p.stream);at+=n;return e;};
@@ -1211,6 +1613,9 @@ extern "C" int inspect_mesh_contact(mjData* data,int id,double* out,const double
  if(copy(a.nodal,3*a.nf)||copy(a.force,3*nq)||copy(a.hessian,9*nq)||copy(a.scalars,3*nq)||copy(a.point,3*nq)||copy(a.friction,3*nq)||copy(a.normals,4*nq))return -3;
  return 0;
 }
+extern "C" int inspect_mesh_contact(mjData*data,int id,double*out,const double*anchor){return inspect_mesh_contact_path(data,id,out,anchor,-1);}
+// Diagnostic only: same preallocated output and unchanged production dispatch.
+extern "C" int inspect_mesh_contact_mode(mjData*data,int id,double*out,const double*anchor,int mode){if(mode<0||mode>2)return -4;return inspect_mesh_contact_path(data,id,out,anchor,mode);}
 extern "C" int inspect_frozen_contact(mjData* data,int id,double* out){
  auto& p=ctx(data,id);if(!p.bound||!out||(p.a.kind!=tactile::Plane&&p.a.kind!=tactile::Box))return -1;
  Layout a=p.a;a.u=p.mem.comm;a.fast_witness=0;
@@ -1286,11 +1691,37 @@ extern "C" int prescribed_calibration_sphere(mjData* data,int id,double wrench[6
 extern "C" int failure_trace(mjData* d,int id,NewtonLog* out,int* counts){
  auto& p=ctx(d,id);load_trace(p);*out=p.trace;counts[0]=p.calls;counts[1]=p.retries;counts[2]=p.failed_attempts;return 0;
 }
+// Bind before graph capture. Do not change a running or shared graph.
+extern "C" int bind_prism_fbar(mjData* d,int id){
+ auto& p=ctx(d,id);
+ if(!p.bound || p.calls || p.chips==9 || p.history_ready || p.a.nt!=6*p.a.np)return -1;
+ if(p.a.experimental_fbar_stab_alpha!=0.)return -1;
+ p.a.prism_fbar=true;
+ return 0;
+}
+extern "C" int bind_fbar_stab(mjData* d,int id,double alpha){
+ auto& p=ctx(d,id);
+ if(!p.bound || p.calls || p.chips==9 || p.history_ready || p.a.nt!=6*p.a.np ||
+    p.a.prism_fbar || !(alpha>0.) || !std::isfinite(alpha))return -1;
+ p.a.experimental_fbar_stab_alpha=alpha;
+ return 0;
+}
+extern "C" size_t pilot_row_size(){return sizeof(NewtonRow);}
+extern "C" size_t pilot_log_size(){return sizeof(NewtonLog);}
+extern "C" int read_jacobians(Layout,const double*,double*,double*,cudaStream_t,int);
+// Separate API: work is caller-owned device memory, out is three host doubles.
+extern "C" int pilot_jacobian_extrema(mjData* d,int id,double* work,size_t n,double* out){
+ auto& p=ctx(d,id);
+ if(!p.bound || !work || !out || n<size_t(p.a.nt)+3*128)return -1;
+ const double* u=p.just_committed?p.a.previous:p.mem.comm;
+ return read_jacobians(p.a,u,work,out,p.stream,p.a.prism_fbar?3:6);
+}
 extern "C" int pilot_trace(mjData* d,int id,double*out){
  auto& p=ctx(d,id);load_trace(p);std::copy_n(p.wrench,6,out);out[6]=p.trace.nit;out[7]=p.trace.status;out[8]=p.calls;if(p.trace.nit){auto row=p.trace.rows[p.trace.nit-1];out[9]=row.residual;out[10]=row.J;out[11]=row.d;}return 0;
 }
 extern "C" int bind_ordered(mjData*d,int id,const int* off,const int* entries,float* viscous,float* contact){
  auto& p=ctx(d,id);p.tangent.offsets=off;p.tangent.entries=entries;p.tangent.viscous=viscous;p.tangent.contact=contact;
+ if(p.a.mesh_pure_ipc || p.a.kind==tactile::CapsuleChain)return tactile_deterministic_solver(p.mem.config);
  int yes=1;return int(cudssConfigSet(p.mem.config,CUDSS_CONFIG_DETERMINISTIC_MODE,&yes,sizeof(yes)));
 }
 extern "C" int bind_hall(mjData* d,int i,const HallBindings* h){
@@ -1327,7 +1758,7 @@ extern "C" int prescribed_g1_field_timed(mjData* data,int id,double* result,int 
     emit_film_source(h.nt,h.X,h.tet,h.grad,h.volume,h.rule,h.u,pad.source,h.locations,h.moments,h.invalid,pad.stream)!=cudaSuccess ||
     cudaEventRecord(h.ready,pad.stream)!=cudaSuccess ||
     (sources && cudaEventRecord(sources,pad.stream)!=cudaSuccess) ||
-    (use_local && pad.local_hall.tiles?local_readout(pad.local_hall,{h.locations,h.moments,14*h.nt,h.ready},h.sensors,count,h.out,pad.stream):single_readout({h.locations,h.moments,14*h.nt,h.ready},I,h.sensors,count,h.scratch_self,h.out,pad.stream))!=cudaSuccess ||
+    (use_local && pad.local_hall.tiles?guarded_local(pad,{h.locations,h.moments,14*h.nt,h.ready},I):single_readout({h.locations,h.moments,14*h.nt,h.ready},I,h.sensors,count,h.scratch_self,h.out,pad.stream))!=cudaSuccess ||
     (finish && cudaEventRecord(finish,pad.stream)!=cudaSuccess) ||
     cudaMemcpyAsync(field.data(),h.out,field.size()*sizeof(float),cudaMemcpyDeviceToHost,pad.stream)!=cudaSuccess ||
     cudaMemcpyAsync(&invalid,h.invalid,sizeof(int),cudaMemcpyDeviceToHost,pad.stream)!=cudaSuccess ||
@@ -1395,11 +1826,17 @@ void compute_sensor(const mjModel* m,mjData* d,int owner){
  auto view=[](const HallBindings& h){return FilmDipoleView{h.locations,h.moments,14*h.nt,h.ready};};
  auto& h=pad.hall;
  {tactile::PhaseSpan mag(pad.profiling?&pad.times:nullptr,pad.stream,tactile::HallRead);
- if(pad.local_hall.tiles)cuda_ok(local_readout(pad.local_hall,view(h),h.sensors,pad.chips,h.out,pad.stream));
+ if(pad.local_hall.tiles)cuda_ok(guarded_local(pad,view(h),I));
  else if(pad.chips==112)cuda_ok(single_readout(view(h),I,h.sensors,pad.chips,h.scratch_self,h.out,pad.stream));
  else cuda_ok(paired_readout(view(h),view(other.hall),I,rel,h.sensors,pad.chips,h.scratch_self,h.scratch_other,h.out,pad.stream));}
  std::vector<float> output(3*pad.chips);{tactile::PhaseSpan tr(pad.profiling?&pad.times:nullptr,pad.stream,tactile::Transfer);cuda_ok(cudaMemcpyAsync(output.data(),h.out,output.size()*sizeof(float),cudaMemcpyDeviceToHost,pad.stream));}cuda_ok(cudaStreamSynchronize(pad.stream));
- if(pad.invalid||other.invalid || !std::all_of(output.begin(),output.end(),[](float x){return std::isfinite(x);}))throw std::runtime_error("invalid magnetic state");
+ // Single-film reads do not implicitly wait on the peer's D2H flag.
+ if(pad.chips!=9)cuda_ok(cudaEventSynchronize(other.hall.ready));
+ if(pad.invalid || other.invalid){
+  pad.valid=other.valid=false;
+  throw SolverRejection(12,pad.invalid?owner:peer,"invalid magnetic source (fallback): J or polar iteration");
+ }
+ if(!std::all_of(output.begin(),output.end(),[](float x){return std::isfinite(x);}))throw std::runtime_error("invalid magnetic state");
  for(int k=0;k<m->nsensor;k++)if(m->sensor_plugin[k]==owner){
   double* a=d->sensordata+m->sensor_adr[k];std::copy_n(pad.wrench,6,a);if(pad.chips==112 && pad.axes.empty())throw std::runtime_error("G1 sensor frame registration missing");
   if(pad.axes.empty())std::copy(output.begin(),output.end(),a+6);else for(int j=0;j<pad.chips;++j)for(int c=0;c<3;++c){double y=0;for(int t=0;t<3;++t)y+=pad.axes[9*j+3*c+t]*output[3*j+t];a[6+3*j+c]=y;}
@@ -1409,6 +1846,16 @@ void compute_sensor(const mjModel* m,mjData* d,int owner){
    pad.last_field_step=step;pad.field_call=pad.calls;
   }
  }
+}
+// The Python caller discards this mjData after a rejected step. Unwind
+// before MuJoCo integrates or advances either pad's committed history.
+static thread_local bool checked_step=false;
+extern "C" int tactile_checked_step(const mjModel* m,mjData* d,int* side,char* detail,int capacity){
+ if(!m || !d || !side || !detail || capacity<1)return -1;
+ struct Scope{Scope(){checked_step=true;}~Scope(){checked_step=false;}} scope;
+ try{mj_step(m,d);return 0;}
+ catch(const SolverRejection& e){*side=e.side;std::snprintf(detail,capacity,"%s",e.what());return e.status;}
+ catch(const std::exception& e){*side=-1;std::snprintf(detail,capacity,"%s",e.what());return -1;}
 }
 mjPLUGIN_LIB_INIT(register_v11_pilot){
  mjpPlugin p;mjp_defaultPlugin(&p);p.name="tactile.unified";p.attributes=attrs;p.nattribute=5;p.capabilityflags=mjPLUGIN_PASSIVE|mjPLUGIN_SENSOR;p.needstage=mjSTAGE_VEL;
@@ -1425,7 +1872,7 @@ mjPLUGIN_LIB_INIT(register_v11_pilot){
  q->link_poses.resize(12*links);q->link_intermediate.resize(12*links);q->link_wrenches.resize(6*links);if(q->site<0||q->target<0||q->nfull<=0)return -1;d->plugin_data[i]=reinterpret_cast<uintptr_t>(q.release());return 0;};
  p.destroy=[](mjData*d,int i){delete &ctx(d,i);d->plugin_data[i]=0;};
  p.reset=[](const mjModel* m,double* state,void* data,int id){std::fill_n(state,m->plugin_statenum[id],0.);if(data){auto*p=static_cast<Pilot*>(data);p->just_committed=false;p->valid=false;p->history_ready=false;p->velocity_valid=false;p->bound=false;}};
- p.compute=[](const mjModel*m,mjData*d,int i,int f){try{auto& c=ctx(d,i);auto tick=std::chrono::steady_clock::now();if(f==mjPLUGIN_SENSOR)compute_sensor(m,d,i);else evaluate(m,d,i,f);if(c.profiling)c.times.host_callback_ms+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-tick).count();}catch(const std::exception&e){mju_error("v11 pilot: %s",e.what());}};
+ p.compute=[](const mjModel*m,mjData*d,int i,int f){try{auto& c=ctx(d,i);auto tick=std::chrono::steady_clock::now();if(f==mjPLUGIN_SENSOR)compute_sensor(m,d,i);else evaluate(m,d,i,f);if(c.profiling)c.times.host_callback_ms+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-tick).count();}catch(const std::exception&e){if(checked_step)throw;mju_error("v11 pilot: %s",e.what());}};
  p.advance=[](const mjModel*m,mjData*d,int i){auto&p=ctx(d,i);if(!p.bound||!p.valid)return;auto tick=std::chrono::steady_clock::now();double* state=d->plugin_state+m->plugin_stateadr[i];if(p.chips==9){
   cuda_ok(cudaMemsetAsync(p.a.contact_nodes,0,p.nfull*sizeof(int),p.stream));
   mark_touching_faces<<<(p.a.nface+127)/128,128,0,p.stream>>>(p.a,p.mem.gaps);
@@ -1480,6 +1927,21 @@ extern "C" int primary_failure_trace(mjData* d,int id,NewtonLog* out){
 // Task-layer retargeting is allowed only after actual release. The material
 // displacement/history remains continuous; only contact history for a different
 // rigid body is cleared. No reset is used to rescue a failed grasp.
+// Called once in an unloaded swing after moving the bound world geom and
+// recomputing kinematics. Keep the committed displacement and physical clock.
+extern "C" int reset_relocated_mesh_pose(const mjModel* m,mjData* d,int id){
+ if(id<0 || id>=m->nplugin)return -1;
+ auto& p=ctx(d,id);
+ if(!p.bound || p.chips!=112 || !p.mesh_context || m->geom_bodyid[p.target]!=0 ||
+    p.mesh_environment_policy!=0 || p.wrench[0]!=0. || p.wrench[1]!=0. || p.wrench[2]!=0.)return -1;
+ double pose[12],origin[3];world_pose(d,p,pose,origin);
+ double* history=d->plugin_state+m->plugin_stateadr[id]+3*p.nfull;
+ std::copy_n(pose,12,history);
+ // The following solve reads this stream after the history upload.
+ if(cudaMemcpyAsync((void*)p.a.previous_pose,history,sizeof(pose),cudaMemcpyHostToDevice,p.stream)!=cudaSuccess)return -2;
+ p.valid=false;p.recover_iterate=false;
+ return 0;
+}
 extern "C" int select_released_target(const mjModel* m,mjData* d,int id,int geometry){
  if(ctx(d,id).a.kind==tactile::Mesh)return 1; // v1 mesh owns one immutable target; rebind explicitly.
  auto& p=ctx(d,id);

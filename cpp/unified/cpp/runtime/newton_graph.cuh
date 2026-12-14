@@ -12,7 +12,7 @@ extern "C" int tactile_mg_audit(cudaGraph_t,GraphCounts*);
 namespace graph_search {
 struct Control {
  unsigned long long ccd_counts[5];
- double seed_d, seed_J;int retreat_count,retreat,reset_seed;double recent_merit[5];int watchdog_round;double watchdog_base;int merit_count, use_direct, use_chol;float ridge;int try_local;int retry_ridge,ridge_tries;
+ double seed_d, seed_J;int retreat_count,retreat,reset_seed;double recent_merit[5];int watchdog_round;double watchdog_base;int slow_steps,last_slow,merit_count, use_direct, use_chol;float ridge;int try_local;int retry_ridge,ridge_tries;
  int gcr_attempts,gcr_hits,gcr_steps,gcr_refactors;
  int refreshed_this_step,retry_chol;int refresh_chol,run_backup;int face_ccd_needed;int exact_merit,polished;int live,search,accepted,recover_lu,need_step,round,backtracks,status;
  unsigned long long last_ns,elapsed[10];int refresh,retry_stale,changed_contacts,check_candidate;float matrix_delta,matrix_norm;double previous_norm,eta,weighted_base,weighted_trial;NewtonRow rows[65];
@@ -72,7 +72,7 @@ __global__ void guard_cholesky(int n,const int* row,const int* col,
  if(z<row[i+1] && col[z]==i)
   upper[z]=fmaxf(upper[z],fmaf(1.001f,sums[i],1.e-6f));
 }
-__global__ void assess_current(Control* c,const double* v,double tol,double l2sq_limit,bool require_first,bool near_witness,bool verify_initial,double near_floor,double air_dh){
+__global__ void assess_current(Control* c,const double* v,double tol,double l2sq_limit,bool plane,bool require_first,bool near_witness,bool verify_initial,double near_floor,double air_dh){
  c->previous_norm=sqrt(c->base);
  c->max_N=v[0];c->l2sq=v[1];c->J=v[2];c->d=v[3];c->base=v[1];
  c->rows[c->round]={v[0],sqrt(v[1]),v[2],v[3],0.,0.,0.,0};
@@ -88,6 +88,10 @@ __global__ void assess_current(Control* c,const double* v,double tol,double l2sq
  c->exact_merit=near_witness && feasible && (c->round>0 || verify_initial) && v[0]<=fmax(near_floor,4.*tol);
  c->check_candidate=done || c->exact_merit;
  c->need_step=feasible && !done && c->round<64;
+ if(plane && c->round && c->accepted){
+  c->slow_steps=feasible && !c->check_candidate && c->last_slow?c->slow_steps+1:0;
+  if(c->slow_steps>=3){c->status=6;c->need_step=0;}
+ }
  if(!done && c->round>=64)c->status=7;
  c->live=c->need_step;
 }
@@ -404,6 +408,10 @@ __global__ void record_merit(Control* c){
  ++c->merit_count;
 }
 __global__ void test_trial(Control* c,const double* v,bool weighted,bool mapped,bool early_ridge,bool nonmonotone,bool watchdog,cudaGraphConditionalHandle loop){
+ // A GLL step is measured against its rolling residual reference; a
+ // weighted step uses the same frozen diagonal in both norms.
+ double progress_base=weighted?c->weighted_base:c->base;
+ double progress_trial=weighted?c->weighted_trial:v[1];
  c->accepted=v[2]>0 && v[3]>0 && isfinite(v[1]) && v[1]<(1.-1.e-4*c->alpha)*c->base;
  if(weighted)c->accepted=v[2]>0 && v[3]>0 && isfinite(v[1]) && v[1]<=4.*c->base &&
                          c->weighted_trial<(1.-1.e-4*c->alpha)*c->weighted_base;
@@ -413,14 +421,17 @@ __global__ void test_trial(Control* c,const double* v,bool weighted,bool mapped,
   for(int j=0;j<min(c->merit_count,5);++j)ref=fmax(ref,c->recent_merit[j]);
   // Use a rolling bound and a per-trial cap. The terminal witness stays exact.
   c->accepted=v[1]<fmin(1.05*c->base,(1.-1.e-4*c->alpha)*ref);
+  if(c->accepted){progress_base=ref;progress_trial=v[1];}
  }
  if(watchdog && mapped && !c->accepted && c->backtracks>=4 && c->sweep>=1. &&
     v[2]>0. && v[3]>0. && isfinite(v[1]) && v[1]<=1.05*c->base &&
     (!c->watchdog_round || (c->round+1>=c->watchdog_round+5 && c->base<c->watchdog_base))){
-  c->accepted=true;c->watchdog_round=c->round+1;c->watchdog_base=c->base;
+  c->accepted=true;progress_base=c->watchdog_round?c->watchdog_base:c->base;progress_trial=v[1];
+  c->watchdog_round=c->round+1;c->watchdog_base=c->base;
  }
  c->mapped_direction=mapped;
  if(mapped && !(c->sweep>=1.))c->accepted=false;
+ if(c->accepted)c->last_slow=progress_base>0. && progress_trial>(1.-1.e-3)*(1.-1.e-3)*progress_base;
  if(mapped && !c->accepted)c->trial_du_bits=0;
  ++c->backtracks;
  c->search=!c->accepted && c->backtracks<(early_ridge && c->ridge_tries<2?6:20);
@@ -716,7 +727,7 @@ if(!mg){
   }
 
   g.branch(&dev->live,true,[&](Builder& newton){
-   newton.add([&]{if(w.mg_round_probe)probe_round<<<std::max(1,(a.surface_count+127)/128),128,0,s>>>(current,dev,w.mg_round_probe,w.mg_ridge_trace);assess_current<<<1,1,0,s>>>(dev,m.stats,tol,l2sq_limit,a.kind==1 && tol>1.e-4,near_witness,near_witness && (a.kind!=1 || watchdog),watchdog?.05:.01,(std::getenv("TACTILE_AIR_EQUILIBRIUM_EXIT") && std::getenv("TACTILE_AIR_EQUILIBRIUM_EXIT")[0]=='0')?INFINITY:a.dh_mm);});
+   newton.add([&]{if(w.mg_round_probe)probe_round<<<std::max(1,(a.surface_count+127)/128),128,0,s>>>(current,dev,w.mg_round_probe,w.mg_ridge_trace);assess_current<<<1,1,0,s>>>(dev,m.stats,tol,l2sq_limit,a.kind==1,a.kind==1 && tol>1.e-4,near_witness,near_witness && (a.kind!=1 || watchdog),watchdog?.05:.01,(std::getenv("TACTILE_AIR_EQUILIBRIUM_EXIT") && std::getenv("TACTILE_AIR_EQUILIBRIUM_EXIT")[0]=='0')?INFINITY:a.dh_mm);});
    if(a.fast_witness)newton.branch(&dev->check_candidate,false,[&](Builder& verify){
     verify.add([&]{Layout exact=current;exact.fast_witness=false;exact.plane_direct=false;evaluate(exact,m.comm);confirm_candidate<<<1,1,0,s>>>(dev,m.stats,tol,l2sq_limit,polish,polish_floor, a.kind==tactile::Plane?6.4e-5:tol*tol);});
    });
@@ -941,6 +952,13 @@ extern "C" int finish_primary_graph(SearchScratch& w,NewtonLog* log){
  *log={};log->nit=std::min(96,c.round+1);log->status=c.status;log->syncs=1;
  std::copy_n(c.rows,log->nit,log->rows);
  log->rows[log->nit-1]={c.max_N,sqrt(c.l2sq),c.J,c.d,c.defect,c.raw_du*c.alpha,c.alpha,c.backtracks};
+ ++w.passes;w.assessments+=log->nit;
+ for(int k=0;k<log->nit-1;k++){
+  const auto& r=log->rows[k];
+  // Graph trials include the successful attempt; host ls is zero based.
+  w.rejected_trials+=std::max(0,r.backtracks-int(r.du>0));
+  ++w.linear_checks;w.last_defect=r.defect;w.peak_defect=std::max(w.peak_defect,r.defect);
+ }
  w.coupled_rounds+=log->nit;
  if(c.status==0)++w.graph_completions;
  return c.status;
