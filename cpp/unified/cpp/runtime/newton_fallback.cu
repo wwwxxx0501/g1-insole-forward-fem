@@ -116,11 +116,15 @@ __global__ void finish_extrema(const double* rows,double* out){
  for(int i=1;i<128;i++)x=k?fmax(x,rows[3*i+k]):fmin(x,rows[3*i+k]);
  out[k]=x;
 }
-extern "C" int read_jacobians(Layout a,const double* u,double* work,double* host,cudaStream_t stream,int width){
+extern "C" int queue_jacobians(Layout a,const double* u,double* work,double* result,cudaStream_t stream,int width){
  double* rows=work+a.nt;
  committed_det<<<(a.nt+127)/128,128,0,stream>>>(a,u,work);
  report_state<double,true><<<128,128,0,stream>>>(0,a.nt,0,nullptr,work,nullptr,rows,a.V,width);
- finish_extrema<<<1,3,0,stream>>>(rows,work);
+ finish_extrema<<<1,3,0,stream>>>(rows,result);
+ return cudaGetLastError()!=cudaSuccess;
+}
+extern "C" int read_jacobians(Layout a,const double* u,double* work,double* host,cudaStream_t stream,int width){
+ if(queue_jacobians(a,u,work,work,stream,width))return 1;
  return cudaMemcpyAsync(host,work,3*sizeof(double),cudaMemcpyDeviceToHost,stream)!=cudaSuccess ||
         cudaStreamSynchronize(stream)!=cudaSuccess;
 }

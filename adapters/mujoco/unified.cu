@@ -1719,6 +1719,32 @@ extern "C" int pilot_jacobian_extrema(mjData* d,int id,double* work,size_t n,dou
 extern "C" int pilot_trace(mjData* d,int id,double*out){
  auto& p=ctx(d,id);load_trace(p);std::copy_n(p.wrench,6,out);out[6]=p.trace.nit;out[7]=p.trace.status;out[8]=p.calls;if(p.trace.nit){auto row=p.trace.rows[p.trace.nit-1];out[9]=row.residual;out[10]=row.J;out[11]=row.d;}return 0;
 }
+// Paired diagnostic snapshot, after the committed step. No solver state is mutated.
+extern "C" int queue_jacobians(Layout,const double*,double*,double*,cudaStream_t,int);
+extern "C" int tactile_pair_metrics(mjData* d, double* trace, int* counts, int* exits,
+ double* workspace, size_t stride, double* pinned_out, cudaEvent_t ready){
+ if(!d || !trace || !workspace || !pinned_out || !ready)return -1;
+ auto& left=ctx(d,0);
+ auto& right=ctx(d,1);
+ double* result=workspace+2*stride;
+ for(int j=0;j<2;++j){
+  auto& pad=ctx(d,j);
+  if(!pad.bound || stride<size_t(pad.a.nt)+3*128)return -2;
+  std::fill_n(trace+12*j,12,0.);
+  try{
+   if(pilot_trace(d,j,trace+12*j))return -3;
+   if(counts && native_search_counts(d,j,counts+4*j))return -4;
+   if(exits && primary_exit_info(d,j,exits+2*j))return -5;
+  }catch(...){return -6;}
+  const double* u=pad.just_committed?pad.a.previous:pad.mem.comm;
+  if(queue_jacobians(pad.a,u,workspace+j*stride,result+j*3,pad.stream,pad.a.prism_fbar?3:6))return -7;
+ }
+ if(cudaEventRecord(ready,right.stream)!=cudaSuccess ||
+    cudaStreamWaitEvent(left.stream,ready,0)!=cudaSuccess ||
+    cudaMemcpyAsync(pinned_out,result,6*sizeof(double),cudaMemcpyDeviceToHost,left.stream)!=cudaSuccess ||
+    cudaStreamSynchronize(left.stream)!=cudaSuccess)return -8;
+ return 0;
+}
 extern "C" int bind_ordered(mjData*d,int id,const int* off,const int* entries,float* viscous,float* contact){
  auto& p=ctx(d,id);p.tangent.offsets=off;p.tangent.entries=entries;p.tangent.viscous=viscous;p.tangent.contact=contact;
  if(p.a.mesh_pure_ipc || p.a.kind==tactile::CapsuleChain)return tactile_deterministic_solver(p.mem.config);

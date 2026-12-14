@@ -1,5 +1,7 @@
 # 磁性触觉皮肤统一物理仿真引擎（tactile_sim · v0.3.1）
 
+> **Linux 开发分支**　[FR3 三维抓取与 GPU 调优](docs/STUDIO.md) · 安装网格依赖并重新编译后运行 `bash tools/studio.sh`。
+
 > **版本说明**：本仓库自 `v0.3.0` 起将原有 G1 双足磁性鞋垫插件与 FR3 双指磁性触觉指垫统一至同一套 **C++17 / CUDA + MuJoCo 4.0.1 原生插件**（`libtactile_sim.so` + `libtactile_mujoco.so`）。  
 > **`v0.3.1` 重点更新**（对应内部数值验收里程碑 `v1.0-rc1`）：
 > 1. **Pure IPC 精确原语接触与真实 YCB 扫描网格**：支持真实 3D 扫描网格的点-三角/边-边精确无穿透屏障（`TACTILE_MESH_PURE_IPC=1`），附带 5 件冻结盲测与多物体验证资产；

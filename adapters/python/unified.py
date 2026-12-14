@@ -247,7 +247,9 @@ class BoundPad:
             ps,ts,fs=ss=[slots(node) for node in (U,T,faces)];blocks=empty((len(uniq),3,3),'f')
             tang=Tangent(*ptrs(gpu(ps,'i'),gpu(ts,'i'),gpu(fs,'i'),gpu(g,'f'),gpu(V,'f'),gpu(mu,'f'),gpu(lam,'f'),empty((nf,3),'f'),empty((npad,8,8,3,3),'f'),empty(npad,'f'),empty(len(T),'f'),blocks),len(uniq))
             self.block_matrix=blocks
-            self.lu=lu=DeviceLU(self,32,pool=False,mtype=0,mview=0,arena=(lib,128*1024**2) if graph_pool else None);b,x=lu.vec
+            factor_mib=int(os.getenv("TACTILE_FACTOR_MIB","128"))
+            if not 128<=factor_mib<=2048:raise ValueError("TACTILE_FACTOR_MIB must be in [128,2048]")
+            self.lu=lu=DeviceLU(self,32,pool=False,mtype=0,mview=0,arena=(lib,factor_mib*1024**2) if graph_pool else None);b,x=lu.vec
             lin=Linear(len(X),len(lu.order),*ptrs(lu.order,lu.ip,lu.col,gpu(ids[faces],'i'),blocks,lu.values,b[0],x[0],q,empty(q.shape),empty(len(faces)),empty(4)),lu.h,lu.config,lu.data,lu.mat,x[1],b[1],0)
             # Read-only aliases for optional, untimed visualization capture.
             self.surface_vertex_ids=np.unique(faces)
@@ -278,7 +280,7 @@ class BoundPad:
                 symmetric_graph=bool(os.getenv('TACTILE_SYM_GCR'))
                 sp_view=2 if symmetric_graph else 1
                 self.lagged_factor=sp=DeviceLU(self,32,pool=False,mtype=3,mview=sp_view,
-                                                arena=(lib,64*1024**2) if symmetric_graph else None)
+                                                arena=(lib,(factor_mib//2)*1024**2) if symmetric_graph else None)
                 sb,sx=sp.vec
                 tri_lu=Linear(len(X),len(sp.order),*ptrs(sp.order,sp.ip,sp.col,sp.transpose_order,blocks,sp.values,sb[0],sx[0],q,q,q,q),sp.h,sp.config,sp.data,sp.mat,sx[1],sb[1],0)
                 lib.bind_lagged_cholesky.argtypes=[P,ct.c_int,ct.POINTER(Linear)]
@@ -405,6 +407,24 @@ class BoundPad:
 
 class NativePair:
     """Keep mjData and both sets of workspace allocations alive for the callback lifetime."""
+    def paired_metrics(self):
+        """Reusable CUDA workspace, pinned host result and one host wait for both pads."""
+        if not hasattr(self,'_metrics'):
+            stride=max(len(p.T) for p in self.pads)+3*128
+            fn=self.lib.tactile_pair_metrics
+            fn.argtypes=[P,P,P,P,P,ct.c_size_t,P,P]
+            self._metrics=(fn,cp.empty(2*stride+6,dtype='d'),stride,
+                           np.frombuffer(cp.cuda.alloc_pinned_memory(48),dtype='d',count=6).reshape(2,3),
+                           cp.cuda.Event(disable_timing=True),
+                           np.empty((2,12)),np.empty((2,4),'i'),np.empty((2,2),'i'))
+        fn,work,stride,out,event,v,counts,exits=self._metrics
+        rc=fn(self.data._address,v.ctypes.data,counts.ctypes.data,exits.ctypes.data,
+              work.data.ptr,stride,out.ctypes.data,event.ptr)
+        if rc or not np.isfinite(out).all():
+            raise RuntimeError(f'paired CUDA diagnostics failed ({rc})')
+        return v,counts,exits,dict(min_J_fp64=out[:,0].tolist(),max_J=out[:,1].tolist(),
+                                    macro_ratio_max=out[:,2].tolist())
+
     def jacobian_extrema(self):
         """FP64 readback on committed states. Never used by Newton or validity gates."""
         read = self.lib.pilot_jacobian_extrema

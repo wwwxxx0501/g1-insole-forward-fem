@@ -1,0 +1,27 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>触觉实验台 · FR3</title><link rel="stylesheet" href="ui.css"><link rel="icon" href="data:,"></head>
+<body><header><div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M4 7v18h6V12M28 7v18h-6V12"/><circle cx="16" cy="11" r="4"/></svg>触觉实验台 <small>FR3 / 双指抓取</small></div><span id="gpu">检测 GPU…</span><button id="tune">重新调优</button></header>
+<main>
+<aside><fieldset id="settings">
+<div class="step"><b>01</b><h2>导入刚体</h2><button id="demo">示例</button></div>
+<label id="drop"><input id="file" type="file" accept=".stl" hidden><strong id="name">导入 STL</strong><span id="dims">点击或拖入文件</span></label>
+<div class="pair"><label>文件单位<select id="unit"><option>mm</option><option>m</option><option>um</option></select></label><label>质量 · g<input id="mass" type="number" value="50" min=".1" step="1"></label></div>
+<label class="check"><input type="checkbox" id="proxy">允许凹形物体用凸包与桌面接触</label>
+<div class="step"><b>02</b><h2>抓取姿态</h2><button id="center">重置</button></div>
+<button id="pick" class="wide">在模型上选取两个夹持点</button>
+<p id="hint">选择相对的两个面，连线将对齐夹爪闭合方向。也可直接编辑坐标。</p>
+<h3>中心 · 原模型坐标 / mm</h3>
+<div class="triple"><label>X<input type="number" id="cx" step=".1"></label><label>Y<input type="number" id="cy" step=".1"></label><label>Z<input type="number" id="cz" step=".1"></label></div>
+<h3>物体旋转 · XYZ / °</h3>
+<div class="triple"><label>X<input type="number" id="rx" step="1"></label><label>Y<input type="number" id="ry" step="1"></label><label>Z<input type="number" id="rz" step="1"></label></div>
+<div class="step"><b>03</b><h2>夹紧与运动</h2></div>
+<div class="pair"><label>每指目标 · N<input id="force" type="number" min=".1" max="70" value="4" step=".1"></label><label>总时长 · ms<input id="steps" type="number" min="1650" max="10000" step="50" value="1700"></label></div>
+<h3>夹爪中心位移 · 世界坐标 / mm</h3>
+<div id="path"></div><button class="wide" id="add">＋ 添加轨迹点</button>
+<p>首点前夹紧，末点后保持。默认从 650 ms 开始检查抬升与滑移。轨迹为分段直线。</p>
+<details><summary>性能与显存</summary><label class="check"><input type="checkbox" id="auto" checked>首用实测调优，后续复用</label><label>显存预算 · MiB（0 为自动）<input id="budget" type="number" min="0" value="0"></label><p>预算用来筛选实测配置，无法限制所有 CUDA 分配。</p></details>
+</fieldset></aside>
+<section><div id="stage"><div class="overlay top"><span class="badge" id="mode">姿态预览</span><span id="width"></span><div class="spacer"></div><button id="front">正视</button><button id="above">俯视</button><button id="fit">复位视角</button></div>
+<div class="overlay bottom"><div id="legend"><i></i>物体 <i></i>指垫 <i></i>目标轨迹</div><div class="spacer"></div><span id="help">拖紫点改轨迹 · 拖动旋转 · 滚轮缩放 · 右键平移</span></div></div>
+<div class="bar"><button id="play">▶ 预演</button><input type="range" id="scrub" min="0" max="1700" value="0"><output id="clock">0 ms</output></div>
+<div class="panel"><div class="details"><div class="status"><div id="state">准备就绪</div><div id="links"></div></div><p id="note">预览只展示目标位姿。运行后可查看求解器实测轨迹。</p><progress id="progress" value="0" max="1700"></progress></div><button id="plan">导出方案</button><label class="import">载入方案<input id="load" type="file" accept=".json" hidden></label><button id="run">运行仿真 ↗</button></div></section></main>
+<script type="module" src="ui.js"></script></body></html>

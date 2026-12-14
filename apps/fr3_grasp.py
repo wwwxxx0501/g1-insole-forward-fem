@@ -58,6 +58,8 @@ def run(args,*,return_result=False,step_driver=None):
    else:os.environ[key]=prior
 
 def _run(args,return_result,step_driver=None):
+ from grasp_path import validate,sample
+ trajectory=None
  manifest_path=getattr(args,'object_manifest',None)
  manifest=json.loads(Path(manifest_path).read_text()) if manifest_path else None
  if manifest:
@@ -76,6 +78,9 @@ def _run(args,return_result,step_driver=None):
  step_ratio=args.dt_ms
  if args.duration_s is not None:args.steps=round(args.duration_s*1000/args.dt_ms)
  if not 0<args.dt_ms<=1:raise ValueError('dt-ms must be in (0,1]')
+ if getattr(args,'trajectory',None):
+  if not mesh_backend or args.task!='smoke':raise ValueError('trajectory requires external mesh smoke')
+  trajectory=validate(json.loads(Path(args.trajectory).read_text()),args.steps*step_ratio)
  kind={'cylinder':'cylinder','sphere':'sphere'}.get(args.task,'box')
  shape={'box':[.006,.0025,.010],'sphere':[.005],'cylinder':[.005,.010]}[kind]
  if mesh_backend or getattr(args,'payload_half_mm',None) is not None:
@@ -227,6 +232,7 @@ def _run(args,return_result,step_driver=None):
  if pure_mesh:diag['initial_clamp_N']=start_force
  if pure_mesh and args.task=='smoke':diag['lift_feedforward']='declared gravity load at the jaw midpoint, ramped during lift'
  diag['solver_options']=online
+ if trajectory is not None:diag['trajectory_mm']=trajectory.tolist()
  diag['mesh_lift_target_mm']=float(getattr(args,'mesh_lift_mm',35.))
  diag['pure_ipc']=dict(enabled=os.getenv('TACTILE_MESH_PURE_IPC')=='1',c_fv=float(os.getenv('TACTILE_PURE_C_FV','.5')),c_vf=float(os.getenv('TACTILE_PURE_C_VF','.5')),c_ee=float(os.getenv('TACTILE_PURE_C_EE','.35')))
  diag['exact_ipc']=dict(enabled=os.getenv('TACTILE_MESH_EXACT_IPC')=='1',weight=float(os.getenv('TACTILE_MESH_EXACT_IPC_WEIGHT','1e-4')))
@@ -258,6 +264,9 @@ def _run(args,return_result,step_driver=None):
  if hall_control:
   diag.update(controller='Hall_18 and jaw encoders',hall_calibration_sha256=args.hall_cal_sha)
   if args.task!='pull_fixed':raise ValueError('Hall demonstration requires its configured task')
+ from performance import Telemetry
+ perf=Telemetry(dst,diag,cp)
+ ev0=cp.cuda.Event();ev1=cp.cuda.Event()
  def save():
     part=dst.with_suffix('.tmp');part.write_text(json.dumps(diag,allow_nan=False));part.replace(dst)
  def ramp(i,t,dur):
@@ -269,9 +278,11 @@ def _run(args,return_result,step_driver=None):
        applied=d.xfrc_applied[bid,:3].copy()
        fast=args.task in ('sphere','cylinder','smoke','usb_align','usb_insert')
        lift0=170 if fast else 450;lift_steps=220 if fast else 400
-       tick=time.perf_counter();ev0=cp.cuda.Event();ev1=cp.cuda.Event();ev0.record();ev0.synchronize()
+       if trajectory is not None:lift0, lift_steps=trajectory[0,0],trajectory[1,0]-trajectory[0,0]
+       perf.begin();tick=time.perf_counter();ev0.record()
        if not (resumed_pending and step==first_step):
         target=mid+[.055*ramp(i,400,250) if args.task=='cylinder' else 0.,0.,(.001*getattr(args,'mesh_lift_mm',35.) if mesh_backend and args.task=='smoke' else .035)*ramp(i,lift0,lift_steps)]
+        if trajectory is not None:target=mid+sample(trajectory,i)*.001
         if args.task in ('insert','usb_align','usb_insert'):
            target=mid+([.025*ramp(i,550,550),0.,.050*ramp(i,100,400)-(.014*ramp(i,1400,900) if args.task=='usb_insert' else 0.)] if args.task.startswith('usb') else [.025*ramp(i,1200,700),0.,.035*ramp(i,450,400)-.017*ramp(i,2400,700)])
            if 1100<=i<1400 and min(abs(prev[:,2]))>1.:
@@ -383,8 +394,12 @@ def _run(args,return_result,step_driver=None):
        else:step_driver(pair,online,step)
        watchdog.disarm();signal.alarm(0);ev1.record();ev1.synchronize();wall=1000*(time.perf_counter()-tick)
        raw=d.sensordata.reshape(2,33);prev=raw[:,:6].copy()
-       v=np.zeros((2,12));rounds=np.zeros((2,4),'i')
-       for j in range(2):lib.pilot_trace(d._address,j,v[j].ctypes.data);lib.native_search_counts(d._address,j,rounds[j].ctypes.data)
+       if perf.paired:
+          v,rounds,exits,extrema=pair.paired_metrics()
+       else:
+          v=np.zeros((2,12));rounds=np.zeros((2,4),'i')
+          for j in range(2):lib.pilot_trace(d._address,j,v[j].ctypes.data);lib.native_search_counts(d._address,j,rounds[j].ctypes.data)
+          extrema=pair.jacobian_extrema()
        foot=0.;finger_fz=0.;tableN=0.
        for ci,c in enumerate(d.contact):
           if not any(m.geom_bodyid[g]==bid for g in c.geom):continue
@@ -397,7 +412,10 @@ def _run(args,return_result,step_driver=None):
              world_force=c.frame.reshape(3,3).T@cf[:3]
              finger_fz+=world_force[2]*(1 if m.geom_bodyid[c.geom[1]]==bid else -1)
        midnow=scoring_midpoint(m,d,score_data,sites);position=d.qpos[adr:adr+3].copy()
-       rows.append(dict(**pair.jacobian_extrema(),polar_rotation=pair.pads[0].polar_rotation,frame=step,time_s=float(d.time),dt_s=float(m.opt.timestep),wall_ms=wall,event_span_ms=cp.cuda.get_elapsed_time(ev0,ev1),setpoint_N=setforce,wrench=prev.tolist(),Hall_uT=(raw[:,6:]*1e6).tolist(),native_finger_N=foot,native_pad_N=foot,native_pad_Fz=float(finger_fz),native_table_N=tableN,relative_mm=((position-midnow)*1000).tolist(),payload_motion_mm=((position-mid-payload_offset)*1000).tolist(),applied_N=applied.tolist(),max_N=v[:,9].tolist(),min_J=v[:,10].tolist(),min_d_mm=v[:,11].tolist(),rounds=rounds.tolist()))
+       rows.append(dict(**extrema,polar_rotation=pair.pads[0].polar_rotation,frame=step,time_s=float(d.time),dt_s=float(m.opt.timestep),wall_ms=wall,event_span_ms=cp.cuda.get_elapsed_time(ev0,ev1),setpoint_N=setforce,wrench=prev.tolist(),Hall_uT=(raw[:,6:]*1e6).tolist(),native_finger_N=foot,native_pad_N=foot,native_pad_Fz=float(finger_fz),native_table_N=tableN,relative_mm=((position-midnow)*1000).tolist(),payload_motion_mm=((position-mid-payload_offset)*1000).tolist(),applied_N=applied.tolist(),max_N=v[:,9].tolist(),min_J=v[:,10].tolist(),min_d_mm=v[:,11].tolist(),rounds=rounds.tolist()))
+       if trajectory is not None:
+          rows[-1].update(target_mm=((target-mid)*1000).tolist(),jaw_mid_mm=((midnow-mid)*1000).tolist(),
+                          payload_quat_wxyz=d.qpos[adr+3:adr+7].tolist(),jaw_q_mm=(d.qpos[7:9]*1000).tolist())
        if hall_control:
           last_hall=np.array(raw[:,6:]*1e6).reshape(18,3)
           if observation is not None:rows[-1]['hall_observation']=observation
@@ -415,8 +433,9 @@ def _run(args,return_result,step_driver=None):
 
        if slip_audit is not None and d.time>=.650:rows[-1]['tangent_slip_audit']=slip_audit.sample()
        if step_driver is None:video.add(step,d,prev,raw[:,6:]*1e6,slip_mm=float(np.linalg.norm((position-midnow)*1000)),native_N=float(foot))
-       exits=np.zeros((2,2),'i');lib.primary_exit_info.argtypes=[ptr,ct.c_int,ptr]
-       for j in (0,1):lib.primary_exit_info(d._address,j,exits[j].ctypes.data)
+       if not perf.paired:
+          exits=np.zeros((2,2),'i');lib.primary_exit_info.argtypes=[ptr,ct.c_int,ptr]
+          for j in (0,1):lib.primary_exit_info(d._address,j,exits[j].ctypes.data)
        rows[-1]['primary_exit_info']=exits.tolist()
        if audit:
           if mesh_backend:
@@ -434,7 +453,7 @@ def _run(args,return_result,step_driver=None):
           state,fields=pair.get_state()
           np.savez_compressed(dest/(tag+f'_f{step}.npz'),state=state,u=[p.q.get() for p in pair.pads],previous=[a[0] for a in previous_snapshot],prior=[a[1] for a in previous_snapshot],anchor=[a[2] for a in previous_snapshot],rule=[p.rule.get() for p in pair.pads],pose=[p.pose.get() for p in pair.pads],qpos=d.qpos,qvel=d.qvel)
        if step_driver is None and step%100==0:video.save(False)
-       if step_driver is None and step%20==0:save()
+       perf.end(step,rows,save if step_driver is None else None)
        if not np.isfinite(raw).all() or not (v[:,9]<=online["max_N"]).all() or not (v[:,10:12]>0).all() or foot>0:raise RuntimeError('physical gate')
        if max(abs(prev[:,2]))>70.:raise RuntimeError('force cap exceeded')
        if i>lift0+lift_steps and position[2]<midnow[2]+payload_offset[2]-.025:
@@ -523,14 +542,20 @@ def _run(args,return_result,step_driver=None):
      event=dict(kind='slip',status=None,frame=int(drop['frame']),detail='observed payload drop relative to the jaws')
      diag['physical_failure']=event
      diag.setdefault('failure',event)
-    save();pair.close()
+    try:perf.finish();save()
+    finally:pair.close()
  return diag if return_result else bool(diag['complete'] and diag['action_pass'])
 def parser():
  parser=argparse.ArgumentParser()
+ parser.add_argument('--trajectory',type=Path,help='JSON list of [ms,dx_mm,dy_mm,dz_mm] relative to jaw midpoint')
  parser.add_argument('--grip-x-mm',type=float,default=0.,help='Shift grasp centre along world X on a manifested payload')
  parser.add_argument('--payload-yaw-deg',type=float,default=0.,help='Yaw about the declared grip point, world Z')
  parser.add_argument('task',choices=['hold150','hold500','pull_fixed','pull_adaptive','sphere','cylinder','smoke','insert','switch','usb_align','usb_insert','harness']);parser.add_argument('steps',type=int);parser.add_argument('--dt-ms',type=float,default=1.);parser.add_argument('--duration-s',type=float);parser.add_argument('--preload-N',type=float,default=50.);parser.add_argument('--adaptive-profile',choices=['legacy','anticipatory'],default='legacy');parser.add_argument('--pull-N',type=float,default=20.);parser.add_argument('--pull-ramp-ms',type=int,default=500);parser.add_argument('--mesh-lift-mm',type=float,default=35.,help='Explicit mesh smoke lift trajectory; does not change measured >=30mm score');parser.add_argument('--tag',default='calibrated');parser.add_argument('--output',default=str(ROOT/'runs/fr3'))
  parser.add_argument('--on-failure',choices=['raise','structured_stop','record_and_continue'],default='structured_stop');parser.add_argument('--legacy-sampled',action='store_true',help='Use legacy sampled contact for mesh targets');parser.add_argument('--handle-up',action='store_true',help='Orient the mug handle above its centre of mass');parser.add_argument('--resume-pre');parser.add_argument('--mesh-diagnostics',action='store_true');parser.add_argument('--initial-clamp-N','--clamp-N',dest='initial_clamp_N',type=float,help='Explicit per-jaw force setpoint (N)');parser.add_argument('--save-pre-window',nargs=2,type=int);parser.add_argument('--solver-tolerance',type=float);parser.add_argument('--payload-half-mm',nargs=3,type=float);parser.add_argument('--sharp-box',action='store_true');parser.add_argument('--clean64',action='store_true');parser.add_argument('--mesh-cached64',action='store_true');parser.add_argument('--mesh-production-flags',action='store_true',help='Explicit experimental FP32/cached-LU comparison; default mesh uses validated clean path');parser.add_argument('--object-manifest');parser.add_argument('--mesh-file');parser.add_argument('--mass-kg',type=float,help='Declared payload mass in kg for a standalone external mesh');parser.add_argument('--mesh-scale',type=float,default=.001);parser.add_argument('--mesh-half-mm',nargs=3,type=float,default=[6,2.5,10]);parser.add_argument('--mesh-subdiv',type=int,default=3);parser.add_argument('--mesh-environment',choices=['exact_convex','convex_hull_proxy','disabled'],default='exact_convex')
  return parser
 if __name__=='__main__':
- sys.exit(0 if run(parser().parse_args()) else 2)
+ args=parser().parse_args()
+ if (args.mesh_file or args.object_manifest) and not args.legacy_sampled:
+  from autotune import apply_cached
+  apply_cached('fr3')
+ sys.exit(0 if run(args) else 2)
