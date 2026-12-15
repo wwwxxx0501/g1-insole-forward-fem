@@ -1,33 +1,137 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>触觉实验台 · FR3</title><link rel="stylesheet" href="ui.css"><link rel="icon" href="data:,"></head>
-<body><header><div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M4 7v18h6V12M28 7v18h-6V12"/><circle cx="16" cy="11" r="4"/></svg>触觉实验台 <small>FR3 / 双指抓取</small></div><span id="gpu">检测 GPU…</span><button id="tune">重新调优</button></header>
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>触觉实验台 · FR3</title><link rel="stylesheet" href="ui.css"><link rel="icon" href="data:,">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+      <rect width="32" height="32" rx="9" fill="#295cf6"/><path d="M6 21V10l5-3 3 2-5 3v7l5 3v4zm20 0V10l-5-3-3 2 5 3v7l-5 3v4z" fill="white"/><path d="m16 12 4 2.4v4.3L16 21l-4-2.3v-4.3z" fill="#a2d8ff"/>
+    </svg>触觉实验台
+  </div>
+  <span class="project">FR3 双指抓取</span>
+  <div class="spacer"></div>
+  <button id="performance" data-icon="chip" title="显卡调优与显存预算"><span id="gpu">检测 GPU…</span><span class="icon" data-icon="chevron"></span></button>
+  <div class="files">
+    <button class="import" data-icon="folder" title="载入方案" id="loadBtn">载入<span>方案</span></button><input id="load" type="file" accept=".json" hidden>
+    <button id="plan" data-icon="export" title="导出方案">导出<span>方案</span></button>
+  </div>
+  <button id="run" class="primary" disabled><span id="runLabel">运行仿真</span></button>
+</header>
 <main>
-<aside><fieldset id="settings">
-<div class="step"><b>01</b><h2>导入刚体</h2><button id="demo">示例</button></div>
-<label id="drop"><input id="file" type="file" accept=".stl" hidden><strong id="name">导入 STL</strong><span id="dims">点击或拖入文件</span></label>
-<div class="pair"><label>文件单位<select id="unit"><option>mm</option><option>m</option><option>um</option></select></label><label>质量 · g<input id="mass" type="number" value="50" min=".1" step="1"></label></div>
-<label class="check"><input type="checkbox" id="proxy">允许凹形物体用凸包与桌面接触</label>
-<div class="step"><b>02</b><h2>指定抓取部位</h2><button id="center">重置</button></div>
-<div class="pair"><button id="single">点选表面 · 自动配对</button><button id="slice">按高度取点</button></div>
-<label id="heightBox">抓取高度 <output id="level">50%</output><input type="range" id="height" min="3" max="97" step=".5" value="50"></label>
-<button id="pick" class="wide">在模型上选取两个夹持点</button>
-<p id="hint">选择相对的两个面，连线将对齐夹爪闭合方向。也可直接编辑坐标。</p>
-<details><summary>精调中心与方向</summary><h3>中心 · 原模型坐标 / mm</h3>
-<div class="triple"><label>X<input type="number" id="cx" step=".1"></label><label>Y<input type="number" id="cy" step=".1"></label><label>Z<input type="number" id="cz" step=".1"></label></div>
-<h3>物体旋转 · XYZ / °</h3>
-<div class="triple"><label>X<input type="number" id="rx" step="1"></label><label>Y<input type="number" id="ry" step="1"></label><label>Z<input type="number" id="rz" step="1"></label></div>
-</details><div class="step"><b>03</b><h2>夹紧与抓取后动作</h2></div>
-<div class="pair"><label>每指目标 · N<input id="force" type="number" min=".1" max="70" value="4" step=".1"></label><label>总时长 · ms<input id="steps" type="number" min="1650" max="10000" step="50" value="1700"></label></div>
-<div class="recipes"><button id="lift">抬起保持</button><button id="carry">移送转向</button><button id="place">搬运放下</button></div>
-<h3>动作顺序 · 点击可预览</h3><div id="sequence"></div>
-<h3>目标时间、位移 / mm、绕 Z 轴转角 / °</h3>
-<div id="path"></div><button class="wide" id="add">＋ 添加轨迹点</button>
-<div class="pair"><select id="action" aria-label="添加动作"><option value="wait">暂停 300 ms</option><option value="lift">向上 10 mm</option><option value="move">沿 X 移 10 mm</option><option value="turn">绕 Z 转 15°</option><option value="lower">降到桌面</option></select><button id="append">＋ 追加动作</button></div>
-<label>末点动作<select id="finish"><option value="legacy">标准抬升测试 · 保持</option><option value="hold">按自定轨迹保持</option><option value="release">桌面承重后松开</option></select></label>
-<p id="contract"></p>
-<details><summary>性能与显存</summary><label class="check"><input type="checkbox" id="auto" checked>首用实测调优，后续复用</label><label>显存预算 · MiB（0 为自动）<input id="budget" type="number" min="0" value="0"></label><p>预算用来筛选实测配置，无法限制所有 CUDA 分配。</p></details>
-</fieldset></aside>
-<section><div id="stage"><div class="overlay top"><span class="badge" id="mode">姿态预览</span><span id="width"></span><span id="phase"></span><div class="spacer"></div><button id="front">正视</button><button id="above">俯视</button><button id="fit">复位视角</button></div>
-<div class="overlay bottom"><div id="legend"><i></i>物体 <i></i>指垫 <i></i>目标轨迹</div><div class="spacer"></div><span id="help">拖紫点改轨迹 · 拖动旋转 · 滚轮缩放 · 右键平移</span></div></div>
-<div class="bar"><button id="play">▶ 预演</button><input type="range" id="scrub" min="0" max="1700" value="0"><output id="clock">0 ms</output></div>
-<div class="panel"><div class="details"><div class="status"><div id="state">准备就绪</div><div id="links"></div></div><p id="note">预演显示目标。回放显示仿真物体与夹爪的实际位姿。</p><progress id="progress" value="0" max="1700"></progress></div><button id="plan">导出方案</button><label class="import">载入方案<input id="load" type="file" accept=".json" hidden></label><button id="run">运行仿真 ↗</button></div></section></main>
-<script type="module" src="ui.js"></script></body></html>
+<section id="workspace">
+  <div id="stage">
+    <div class="hud">
+      <div class="views">
+        <button id="arm" data-icon="arm">整臂</button>
+        <button id="fit" data-icon="cube" title="复位到整机视角">夹爪</button>
+        <button id="detail" data-icon="focus">指端</button>
+        <button id="explode" data-icon="layers">分层</button>
+      </div>
+      <div class="tools">
+        <button id="front" title="正视">正视</button><button id="above" title="俯视">俯视</button>
+        <button id="lines" title="显示或隐藏目标轨迹" aria-label="目标轨迹" data-icon="route" aria-pressed="false"></button>
+        <button id="meshGrid" title="显示或隐藏地面网格" aria-label="地面网格" data-icon="grid" aria-pressed="true"></button>
+        <button id="expand" title="专注视图" aria-label="专注视图" data-icon="expand" aria-pressed="false"></button>
+      </div>
+    </div>
+    <div class="viewinfo"><span id="mode">姿态预览</span><span id="width"></span></div>
+    <div id="layerKey" hidden><strong>V11 指端结构</strong><div>转接件</div><div>PCB · 3 × 3 霍尔阵列</div><div>硅胶 · 7 mm</div><div>磁膜 · 0.4 mm</div><small>分层间距仅用于查看</small></div>
+    <div id="pickTip" hidden><span id="pickText"></span><button id="cancel">取消</button></div>
+    <div id="loading">正在装配 FR3…</div>
+    <svg id="gizmo" width="85" height="85" viewBox="0 0 88 88" aria-label="坐标方向">
+      <g stroke-width="2"><line id="lineX" x1="44" y1="44" stroke="#df5866"/><line id="lineY" x1="44" y1="44" stroke="#14a280"/><line id="lineZ" x1="44" y1="44" stroke="#386aff"/></g>
+      <circle cx="44" cy="44" r="3.7" fill="#69798c"/>
+      <g id="axisX"><circle r="8" fill="#df5866"/><text>X</text></g>
+      <g id="axisY"><circle r="8" fill="#14a280"/><text>Y</text></g>
+      <g id="axisZ"><circle r="8" fill="#386aff"/><text>Z</text></g>
+    </svg>
+    <div class="zoom">
+      <button id="zoomIn" aria-label="放大" title="放大" data-icon="plus"></button>
+      <button id="zoomOut" aria-label="缩小" title="缩小" data-icon="minus"></button>
+      <button id="resetCamera" aria-label="复位视角" title="复位视角" data-icon="reset"></button>
+    </div>
+    <div id="help">拖动旋转视角<span>·</span>滚轮缩放<span>·</span>右键平移</div>
+  </div>
+  <div id="timeline">
+    <div class="transport">
+      <div class="playback"><button id="prev" title="上一个动作" aria-label="上一个动作" data-icon="prev"></button>
+        <button id="play" title="预演" aria-label="预演"></button>
+        <button id="next" title="下一个动作" aria-label="下一个动作" data-icon="next"></button>
+      </div>
+      <output id="clock">0 ms</output><span class="slash">/</span><span id="duration">1700 ms</span>
+      <select id="rate" aria-label="播放速度"><option value=".25">0.25×</option><option value=".5" selected>0.5×</option><option value="1">1×</option></select>
+      <div class="spacer"></div><span id="phase"></span><button id="edit" data-icon="edit">编辑动作</button>
+    </div>
+    <div id="rail">
+      <div id="ticks"></div>
+      <input type="range" id="scrub" min="0" max="1700" value="0" aria-label="时间轴">
+      <div id="sequence"></div><div id="needle"></div>
+    </div>
+  </div>
+</section>
+<aside>
+  <nav><button id="graspTab" class="chosen" data-icon="grip" aria-pressed="true">抓取设置</button><button id="actionTab" data-icon="route" aria-pressed="false">动作编排</button></nav>
+  <div class="scroll">
+  <fieldset id="settings">
+    <div id="graspPane">
+      <div class="group">
+        <div class="title"><h2>目标物体</h2><button id="demo" class="text">载入示例</button></div>
+        <button id="drop" title="点击或拖入 STL 文件"><span class="thumb" data-icon="cube"></span>
+          <span class="fileinfo"><strong id="name">选择 STL 文件</strong><small id="dims">点击或拖入文件</small></span><span class="upload" data-icon="upload"></span>
+        </button><input id="file" type="file" accept=".stl" hidden>
+        <div class="pair"><label>质量<span class="field"><input id="mass" type="number" value="50" min=".1" step="1"><em>g</em></span></label><label>文件单位<select id="unit"><option>mm</option><option>m</option><option>um</option></select></label></div>
+        <label class="check"><input type="checkbox" id="proxy">允许凹形物体与桌面采用凸包接触</label>
+      </div>
+      <div class="group">
+        <div class="title"><h2>夹持位置</h2><button id="center" data-icon="reset" class="text">重置</button></div>
+        <div class="segments"><button id="slice" class="chosen">按高度</button><button id="single">单点配对</button><button id="pick">手动两点</button></div>
+        <label id="heightBox">抓取高度<output id="level">50%</output></label>
+        <input type="range" id="height" aria-label="抓取高度" min="3" max="97" step=".5" value="50">
+        <p id="hint"></p>
+        <details><summary>精调中心与方向</summary>
+        <h3>原模型坐标 · mm</h3>
+        <div class="triple"><label>X<input type="number" id="cx" step=".1"></label><label>Y<input type="number" id="cy" step=".1"></label><label>Z<input type="number" id="cz" step=".1"></label></div>
+        <h3>物体旋转 · °</h3>
+        <div class="triple"><label>X<input type="number" id="rx" step="1"></label><label>Y<input type="number" id="ry" step="1"></label><label>Z<input type="number" id="rz" step="1"></label></div>
+        </details>
+      </div>
+      <div class="group">
+        <div class="title"><h2>夹持力</h2><span class="subtle">每指目标</span></div>
+        <div class="inline"><input type="range" aria-label="每指目标力" id="forceRange" min=".1" max="70" step=".1" value="4">
+        <label class="field" aria-label="夹持力"><input id="force" type="number" aria-label="夹持力数值" min=".1" max="70" step=".1" value="4"><em>N</em></label></div>
+      </div>
+    </div>
+    <div class="group" id="presets">
+      <div class="title"><h2>抓取后动作</h2><button id="toActions" class="text">自定义 ›</button></div>
+      <div class="recipes"><button id="lift" data-art="lift">抬起保持</button><button id="carry" data-art="carry">移送转向</button><button id="place" data-art="place">搬运放下</button></div>
+    </div>
+    <div id="actionPane" hidden>
+      <div class="group">
+        <div class="title"><h2>轨迹节点</h2><label class="inline">总时长<span class="field"><input id="steps" type="number" min="1650" max="10000" step="50" value="1700"><em>ms</em></span></label></div>
+        <p>到达时间、累计位移（mm）与绕 Z 轴转角（°）</p>
+        <div id="path"></div><button id="add" data-icon="plus" class="wide">添加轨迹点</button>
+        <div class="inline addition"><select id="action" aria-label="添加动作"><option value="wait">暂停 300 ms</option><option value="lift">向上 10 mm</option><option value="move">沿 X 移 10 mm</option><option value="turn">绕 Z 转 15°</option><option value="lower">降到桌面</option></select><button id="append">追加动作</button></div>
+        <p>拖动紫色轨迹点可在当前视角下调整位移。</p>
+      </div>
+      <div class="group"><h2>末点动作</h2>
+        <select id="finish" aria-label="末点动作"><option value="legacy">标准抬升测试 · 保持</option><option value="hold">按自定轨迹保持</option><option value="release">桌面承重后松开</option></select>
+        <p id="contract"></p>
+      </div>
+    </div>
+  </fieldset>
+  </div>
+</aside>
+</main>
+<footer><div id="state" role="status">准备就绪</div><div id="note"></div><div class="spacer"></div><div id="links"></div><progress id="progress" value="0" max="1700"></progress></footer>
+<dialog id="gpuPanel">
+  <div class="title"><h2>显卡与性能</h2><button id="closeGpu" data-icon="close" aria-label="关闭"></button></div>
+  <label class="check"><input type="checkbox" id="auto" checked>首次运行实测调优并复用配置</label>
+  <label>显存预算<span class="field"><input id="budget" type="number" min="0" value="0"><em>MiB</em></span></label>
+  <p>0 表示自动分配。预算用于筛选配置，无法限制全部 CUDA 分配。</p>
+  <button id="tune" class="primary wide">重新调优</button>
+</dialog>
+<script type="module" src="ui.js"></script>
+</body></html>

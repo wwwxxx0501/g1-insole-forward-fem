@@ -1,2 +1,4 @@
 # Bundled upstream shader strings preserve their literal whitespace.
 three.js linguist-vendored -diff
+*.dae linguist-vendored -diff
+fr3.glb binary

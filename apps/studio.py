@@ -224,10 +224,16 @@ class Handler(BaseHTTPRequestHandler):
         if p=='/':p='/index.html'
         if p in ('/index.html','/ui.js','/ui.css','/three.js'):
             return self.send((WEB/p[1:]).read_bytes(),{'.js':'text/javascript','.css':'text/css','.html':'text/html; charset=utf-8'}[Path(p).suffix])
+        if p in ('/hand.dae','/finger.dae','/FRANKA-NOTICE.txt','/FRANKA-LICENSE.txt'):
+            return self.send((WEB/p[1:]).read_bytes(),'text/plain; charset=utf-8')
+        if p=='/fr3.glb':
+            return self.send((WEB/'fr3.glb').read_bytes(),'model/gltf-binary')
+        if p=='/adapter.stl':
+            return self.send((ROOT/'scenes/fr3/assets/adapter.stl').read_bytes(),'application/octet-stream')
         if p=='/example.stl':return self.send((ROOT/'tests/assets/stl/cylinder256.stl').read_bytes(),'application/octet-stream')
         if p=='/device':
             return self.send(dict(gpu=self.server.gpu,current=queue.current.name if queue.current else None))
-        m=re.fullmatch(r'/jobs/([0-9a-f]{32})/(status|config.json|plan.json|replay.json|object_mm.stl|trajectory.json|motion.json|source.stl|run.log|smoke_\d+_calibrated.json)',p)
+        m=re.fullmatch(r'/jobs/([0-9a-f]{32})/(status|config.json|plan.json|replay.json|object_mm.stl|trajectory.json|motion.json|joints.json|source.stl|run.log|smoke_\d+_calibrated.json)',p)
         if not m:return self.send_error(404)
         job=job_path(m[1])
         if not (job/'status.json').exists():return self.send_error(404)
@@ -236,6 +242,18 @@ class Handler(BaseHTTPRequestHandler):
             if (job!=queue.current or queue.proc.poll() is not None) and data['phase'] in ('running','tuning','queued','checking'):
                 data.update(phase='error',error='Worker stopped. Check run.log')
             return self.send(data)
+        if m[2]=='joints.json':
+            # Existing 50 Hz joint snapshots, with the exact last checkpoint if present.
+            source=next(job.glob('smoke_*_calibrated_video_traj.npz'),None)
+            if not source:return self.send([])
+            with np.load(source,allow_pickle=False) as z:
+                samples=[[int(step),q[:7].tolist()] for step,q in zip(z['step'],z['qpos'])]
+            last=json.loads((job/'status.json').read_text()).get('done',0)-1
+            final=next(job.glob(f'smoke_*_calibrated_f{last}.npz'),None)
+            if final and samples and samples[-1][0]<last:
+                with np.load(final,allow_pickle=False) as z:
+                    samples.append([last,z['qpos'][:7].tolist()])
+            return self.send(samples)
         file=job/m[2]
         if not file.is_file():return self.send_error(404)
         return self.send(file.read_bytes(),'application/json' if m[2].endswith('.json') else 'application/octet-stream')
