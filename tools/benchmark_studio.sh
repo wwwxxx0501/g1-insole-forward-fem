@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
-# Run an ABBA comparison against a separately built v0.3.1 tree.
+# Run an ABBA comparison against a separately built reference tree.
 set -eo pipefail
 cd "$(dirname "$0")/.."
 here=$PWD
-baseline=$(cd "${1:?pass the path of a built v0.3.1 checkout}" && pwd)
+baseline=$(cd "${1:?pass the path of a built baseline checkout}" && pwd)
 [[ "$baseline" != "$here" && -s "$baseline/build/libtactile_mujoco.so" ]] || exit 1
 source tools/env.sh
-# Warm the matching profile outside the timed command.
-"$PY" apps/autotune.py fr3
+if [[ ${2:-} == --fixed ]]; then
+    # Hold the diagnostic mode, I/O, pad scheduling and LU pool constant.
+    unset TACTILE_SERIAL_PAD_SOLVES TACTILE_PURE_REUSE_STATIONARY
+    export TACTILE_AUTOTUNE=0 TACTILE_FACTOR_MIB=256 TACTILE_PAIRED_METRICS=1 TACTILE_STREAM_CHECKPOINT=1
+else
+    "$PY" apps/autotune.py fr3
+fi
 batch=$(date +%s%N)
 tags=()
 for label in fastA oldA oldB fastB; do

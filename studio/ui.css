@@ -18,3 +18,17 @@ i{display:inline-block;width:9px;height:9px;border-radius:50%;background:#e0a350
 #run:hover{background:#005752}
 #mode{max-width:40%}
 #stage canvas{touch-action:none}
+@media(min-width:1050px){main{grid-template-columns:382px minmax(0,1fr)}}
+.point{grid-template-columns:1.2fr repeat(4,1fr) 20px;align-items:center}
+.point>*{margin:0;font-variant-numeric:tabular-nums}
+.point:first-child{font-size:11px;text-align:center;color:#57707b}
+#sequence,.recipes,#heightBox{display:flex;gap:5px;align-items:center;flex-wrap:wrap}
+#heightBox{margin-bottom:10px}#heightBox input{flex:1;margin:0;padding:0;accent-color:var(--teal)}
+#level{color:var(--teal);width:40px;font-variant-numeric:tabular-nums}
+.recipes button{flex:1;font-size:12px;background:#eef7f6;border-color:#bddedb;color:#005f5b}
+#sequence button{font-size:11px;background:#f0effb;color:#4b498c;border:none;padding:5px 8px}
+#sequence button.active{background:#5756a4;color:white}
+#phase{font-size:12px;font-weight:600;color:#52518b}
+#hint{overflow-wrap:anywhere}
+#single{color:var(--teal);font-weight:600}
+#finish,#action{margin-top:3px}

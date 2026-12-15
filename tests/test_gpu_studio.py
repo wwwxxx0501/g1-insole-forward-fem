@@ -86,3 +86,55 @@ def test_journal_reuse(tmp_path,monkeypatch):
         perf.end(0,[n],lambda:None)
         perf.end(20,[n,n+1],lambda:None)
         assert (tmp_path/'report.progress.jsonl').read_text().splitlines()==[str(n),str(n+1)]
+
+def place_plan():
+    return dict(plan(),steps=2700,contacts_mm=[[0,-5,7.5],[0,5,7.5]],center=[0,0,7.5],
+                path=[[200,0,0,0],[650,0,0,15],[1150,12,0,15],[1450,12,0,15],[2000,12,0,0]],
+                motion=dict(end="release",yaw_deg=[0,0,15,15,15]))
+
+
+def test_selected_surface_and_place(tmp_path):
+    pytest.importorskip('trimesh')
+    (tmp_path/'source.stl').write_bytes((ROOT/'tests/assets/stl/cylinder256.stl').read_bytes())
+    p=place_plan()
+    args=studio.prepare(tmp_path,p)
+    cfg=json.loads((tmp_path/'config.json').read_text())
+    assert cfg['selected_region']['clamp_span_mm']==10
+    assert np.allclose(cfg['half_mm'],[5,5,38.75])
+    assert cfg['environment']=='exact_convex'
+    assert args[-2:]==['--motion','motion.json']
+    assert json.loads((tmp_path/'motion.json').read_text())==p['motion']
+    for bad in ([[0,-5,7.5],[0,5,5]],[[0,-4,7.5],[0,4,7.5]]):
+        with pytest.raises(ValueError):
+            studio.prepare(tmp_path,dict(p,contacts_mm=bad))
+
+
+@pytest.mark.parametrize('angles,end',[
+    ([0,0,15,15],"release"),([0,0,15,15,15],"hold"),([0,0,90,90,90],"release"),
+    ([2,0,0,0,0],"release"),([0,0,10,10,np.nan],"release"),([0]*5,"drop")])
+def test_reject_invalid_motion(angles,end):
+    with pytest.raises(ValueError):
+        studio.parse(dict(place_plan(),motion=dict(end=end,yaw_deg=angles)))
+
+
+def test_place_requires_table_support_before_release():
+    from grasp_actions import score_motion
+    path=np.array([[100,0,0,0],[400,0,0,10],[800,0,0,0]])
+    spec=dict(yaw_deg=[0,0,0],end='release')
+    def row(i):
+        pos=grasp_path.sample(path,i).tolist()
+        return dict(frame=i,dt_s=.001,target_mm=pos,payload_motion_mm=pos,
+                    payload_quat_wxyz=[1,0,0,0],target_yaw_deg=0,
+                    wrench=[[0,0,-4 if i<820 else 0]]*2,opening=i>=820,
+                    native_table_N=float(i>=800),relative_mm=[0,0,0])
+    rows=[row(t) for t in range(1400)]
+    assert score_motion(rows,path,spec,True)['passed']
+    assert not score_motion(rows,path,spec,False)['passed']
+    rows[819]['native_table_N']=0.
+    assert not score_motion(rows,path,spec,True)['released']
+    rows[819]=row(819)
+    rows[-1]['payload_quat_wxyz']=[0,1,0,0]
+    assert not score_motion(rows,path,spec,True)['tracked']
+    rows[-1]=row(1399)
+    rows[-1]['payload_motion_mm']=[4,0,0]
+    assert not score_motion(rows,path,spec,True)['tracked']

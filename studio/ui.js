@@ -54,30 +54,138 @@ function clearGroup(group){
     group.remove(m);m.geometry.dispose();m.material.dispose()
   }
 }
+let yaws=[0,0], region=null, single=false
+const finish=()=>$('finish').value
+const preset=(path,turns,end,duration)=>{
+  pointsList=path;yaws=turns;$('finish').value=end;$('steps').value=duration
+  drawInputs();refresh();fit()
+}
+$('lift').onclick=()=>preset(initPath(),[0,0],'legacy',1700)
+$('carry').onclick=()=>preset([[200,0,0,0],[650,0,0,15],[1150,12,0,15]],[0,0,15],'hold',1850)
+$('place').onclick=()=>preset([[200,0,0,0],[650,0,0,15],[1150,12,0,15],[1450,12,0,15],[2000,12,0,0]],[0,0,15,15,15],'release',2700)
+function names(){
+  return pointsList.map((r,i)=>{
+    if(!i)return '夹紧'
+    const p=pointsList[i-1],steps=[]
+    if(r[3]!==p[3])steps.push(r[3]>p[3]?'抬升':'下降')
+    if(r[1]!==p[1]||r[2]!==p[2])steps.push('移送')
+    if(yaws[i]!==yaws[i-1])steps.push('转向')
+    return steps.join(' + ')||'暂停'
+  }).concat(finish()==='release'?'放置松开':'保持')
+}
+function sequence(){
+  $('sequence').replaceChildren()
+  names().forEach((name,i)=>{
+    const btn=document.createElement('button')
+    btn.textContent=(i+1)+' '+name
+    btn.onclick=()=>{playing=false;show(pointsList[i]?.[0]??num('steps'))}
+    $('sequence').append(btn)
+  })
+  $('contract').textContent=finish()==='legacy'?'标准验收从 650 ms 开始，须抬升至少 30 mm 且保持 1 秒。自定义动作可切换末点验收方式。':
+    '首段先抬升，允许分段移动和旋转。'+(finish()==='release'?'末点 Z 应为 0，至少预留 500 ms，桌面承重后才松开。':'末点高度至少 5 mm，至少预留 200 ms。')
+}
+function append(action){
+  const [t,x,y,z]=pointsList.at(-1),yaw=yaws.at(-1)
+  if(pointsList.length>=64)return
+  const next={
+    wait:[t+300,x,y,z],lift:[t+400,x,y,z+10],move:[t+400,x+10,y,z],
+    turn:[t+450,x,y,z],lower:[t+Math.max(350,Math.ceil(z*36)),x,y,0],raw:[t+200,x,y,z]
+  }[action]
+  pointsList.push(next);yaws.push(yaw+(action==='turn'?15:0))
+  if(action!=='raw')$('finish').value=action==='lower'?'release':'hold'
+  $('steps').value=Math.max(num('steps'),next[0]+(finish()==='release'?700:400))
+  drawInputs();refresh();fit()
+}
+$('finish').onchange=()=>refresh()
+$('append').onclick=()=>append($('action').value)
+$('add').onclick=()=>append('raw')
 function drawInputs(){
   $('path').replaceChildren()
-  for(const [i,row] of [['ms','X','Y','Z'],...pointsList].entries()){
+  const columns=['ms','X','Y','Z','转角']
+  for(const [i,row] of [columns,...pointsList.map((p,j)=>[...p,yaws[j]])].entries()){
     const div=document.createElement('div');div.className='point'
     row.forEach((v,j)=>{
-      if(!i){const e=document.createElement('label');e.textContent=v;div.append(e);return}
+      if(!i){const e=document.createElement('span');e.textContent=v;div.append(e);return}
       const el=document.createElement('input');el.type='number';el.value=v;el.step=j?1:10
-      el.setAttribute('aria-label','点 '+i+' '+['ms','X','Y','Z'][j])
-      el.oninput=()=>{pointsList[i-1][j]=el.valueAsNumber;refresh()}
+      el.setAttribute('aria-label','点 '+i+' '+columns[j])
+      el.oninput=()=>{
+        if(j===4){
+          yaws[i-1]=el.valueAsNumber
+          if(finish()==='legacy'&&el.valueAsNumber)$('finish').value='hold'
+        }else pointsList[i-1][j]=el.valueAsNumber
+        refresh()
+      }
       div.append(el)
     })
     if(i){
-      const btn=document.createElement('button');btn.textContent='−';btn.disabled=pointsList.length<=2
-      btn.onclick=()=>{pointsList.splice(i-1,1);drawInputs();refresh()}
+      const btn=document.createElement('button');btn.textContent='−';btn.disabled=i===1||pointsList.length<=2
+      btn.title='删除点 '+i
+      btn.onclick=()=>{pointsList.splice(i-1,1);yaws.splice(i-1,1);drawInputs();refresh()}
       div.append(btn)
     }
     $('path').append(div)
   }
 }
-$('add').onclick=()=>{
-  const [t,x,y,z]=pointsList.at(-1)
-  pointsList.push([t+200,x,y,z]);drawInputs();refresh()
+const markers=new T.Group()
+const measured=new T.Group()
+object.add(markers,measured)
+function showCenters(c){
+  clearGroup(measured)
+  if(!c)return
+  if(!c.valid){$('hint').textContent+=' 夹紧时承载不足或力校核失败，无法定位载荷中心。';return}
+  for(const value of c.centers){
+    const dot=solid(new T.SphereGeometry(.6,18,12),0x0772ea,measured,{depthTest:false,emissive:0x145bb5})
+    dot.position.fromArray(value.object_mm);dot.renderOrder=8
+  }
+  $('hint').textContent='蓝点为夹紧末帧的 FEM 法向载荷中心。'+(c.error_mm?'与所选两点的距离为 '+c.error_mm.map(x=>x.toFixed(2)).join(' / ')+' mm。':'')
+}
+function mark(){
+  clearGroup(markers);clearGroup(measured)
+  if(!region){$('hint').textContent='点选夹持部位，或拖动高度滑块。橙红色标记为目标。';return}
+  const ends=region.map(p=>V().fromArray(p).sub(center).applyMatrix4(R))
+  for(const p of ends){
+    const dot=solid(new T.SphereGeometry(Math.max(.6,Math.min(1.3,radius*.018)),20,12),0xe94e31,markers,{depthTest:false,emissive:0x9c3518})
+    dot.position.copy(p);dot.renderOrder=6
+  }
+  const line=new T.Line(new T.BufferGeometry().setFromPoints(ends),new T.LineBasicMaterial({color:0xef613c,depthTest:false}))
+  line.renderOrder=5;markers.add(line)
+  const span=ends[0].distanceTo(ends[1])
+  $('hint').textContent='已标记两个表面点 · 间距 '+span.toFixed(2)+' mm。'+
+    (span<gap*2-.5?'其他部位更宽，可能先接触指垫。':'接触位置由仿真决定。')
+}
+function choose(a,b){
+  if(a.distanceTo(b)<.5){$('hint').textContent='两点太近，请选对侧。';return}
+  const selected=[a,b].map(p=>part.worldToLocal(p.clone()).toArray())
+  const c=V().fromArray(selected[0]).lerp(V().fromArray(selected[1]),.5)
+  const axis=b.clone().sub(a).normalize()
+  if(axis.y<0)axis.negate()
+  const q=new T.Quaternion().setFromUnitVectors(axis,V(0,1,0)).multiply(part.quaternion)
+  const euler=new T.Euler().setFromQuaternion(q,'XYZ')
+  xyz.forEach((k,i)=>$(k).value=c.getComponent(i).toFixed(6))
+  angle.forEach((k,i)=>$(k).value=(euler.toArray()[i]/deg).toFixed(7))
+  region=selected;cancelPick();refresh();fit()
+}
+function slice(){
+  const requested=num('height')
+  cancelPick();refresh()
+  const box=new T.Box3().setFromObject(part,true)
+  const start=box.getCenter(V())
+  start.z=box.min.z+(box.max.z-box.min.z)*requested/100
+  start.y=box.min.y-1
+  const hits=new T.Raycaster(start,V(0,1,0)).intersectObject(part)
+  if(hits.length<2||hits[0].point.distanceTo(hits.at(-1).point)<.5){
+    $('hint').textContent='该高度中心线没有穿过物体，保留原方案。请点选表面。';return
+  }
+  choose(hits[0].point,hits.at(-1).point)
+}
+$('height').oninput=()=>{$('level').textContent=num('height')+'%';slice()}
+$('slice').onclick=slice
+$('single').onclick=()=>{
+  if(picking)return cancelPick()
+  $('pick').click();single=true;$('hint').textContent='点选希望夹住的位置，将沿表面法线寻找另一侧。'
 }
 function reset(){
+  region=null;$('height').value=50;$('level').textContent='50%'
   original.computeBoundingBox()
   const v=original.boundingBox.getCenter(V()).toArray()
   xyz.forEach((id,i)=>$(id).value=v[i]);angle.forEach(id=>$(id).value=0)
@@ -103,6 +211,7 @@ function fit(view='iso'){
 function plan(){
   const m=new T.Matrix3().setFromMatrix4(R).transpose().toArray()
   return {version:1,unit:$('unit').value,mass_g:num('mass'),force_N:num('force'),steps:num('steps'),
+    contacts_mm:region,...(finish()==='legacy'?{}:{motion:{end:finish(),yaw_deg:yaws}}),
     center:center.toArray(),rotation:[m.slice(0,3),m.slice(3,6),m.slice(6)],path:pointsList,
     auto:$('auto').checked,budget_mib:num('budget'),allow_proxy:$('proxy').checked}
 }
@@ -114,12 +223,21 @@ function validate(){
   if(gap>32.6)return '超出夹爪开度，请旋转物体或调整中心'
   if(grid.position.z>=0)return '抓取中心应在物体底面以上'
   if(!Number.isInteger(num('budget'))||num('budget')!==0&&(!$('auto').checked||num('budget')<512))return '自定义预算需要开启调优，最低 512 MiB'
+  if(pointsList.length<2||yaws.length!==pointsList.length||yaws[0]!==0||yaws.some(v=>!Number.isFinite(v)||Math.abs(v)>120))return '第一点转角为 0，后续转角在 ±120° 内'
+  if(finish()==='legacy'&&yaws.some(v=>v!==0))return '转向需选择自定义保持或桌面松开'
+  if(finish()!=='legacy'){
+    const [t,,,z]=pointsList.at(-1)
+    if(pointsList[1][3]<=0||Math.max(...pointsList.map(r=>r[3]))<5)return '先抬升，最高点至少 5 mm'
+    if(finish()==='release'&&(z!==0||n-t<500))return '放下时末点 Z 为 0，至少预留 500 ms 松开'
+    if(finish()==='hold'&&(z<5||n-t<200))return '保持时末点 Z 至少 5 mm，至少预留 200 ms'
+  }
   if(pointsList.length>64)return '轨迹点上限为 64'
   for(const [i,row] of pointsList.entries()){
     if(!row.every(Number.isFinite)||row[0]>n||row[3]<0||row.slice(1).some(v=>Math.abs(v)>100))return '请检查轨迹范围、时间及高度'
     if(!i&&(row[0]<100||row.slice(1).some(v=>v!==0)))return '首点位移应为 0，夹紧时间至少 100 ms'
     if(i){
       const prev=pointsList[i-1],t=row[0]-prev[0]
+      if(Math.abs(yaws[i]-yaws[i-1])>.12*t)return '转速上限为 120°/s，请延长时间'
       if(t<10||V().fromArray(row,1).distanceTo(V().fromArray(prev,1))>.35*t)return '轨迹点至少相隔 10 ms，移动速度不超过 350 mm/s'
     }
   }
@@ -132,13 +250,16 @@ function refresh(){
   playing=false;frames=[];$('links').replaceChildren();$('progress').value=0
   $('scrub').value=0;$('scrub').max=num('steps')||1700
   if([...angle,...xyz].some(id=>!Number.isFinite(num(id)))){
-    $('run').disabled=true;message('请输入完整的姿态参数','坐标为 mm，旋转为度');return
+    valid=false;$('run').disabled=true;message('请输入完整的姿态参数','坐标为 mm，旋转为度');return
   }
   center=V(...xyz.map(num));R.makeRotationFromEuler(new T.Euler(...angle.map(k=>num(k)*deg),'XYZ'))
   part.position.copy(center).negate().applyMatrix4(R);part.quaternion.setFromRotationMatrix(R)
   object.position.set(0,0,0);object.quaternion.identity();object.updateMatrixWorld(true)
   const box=new T.Box3().setFromObject(part,true)
   gap=Math.max(-box.min.y,box.max.y)
+  const level=-100*box.min.z/(box.max.z-box.min.z)
+  $('height').value=level
+  $('level').textContent=Number(level.toFixed(1))+'%'
   grid.position.z=box.min.z
   axes.position.set(box.min.x-15,-gap-15,box.min.z+.01)
   const sceneBox=box.clone()
@@ -148,8 +269,9 @@ function refresh(){
   aim=sceneBox.getCenter(V())
   radius=Math.max(44,sceneBox.getSize(V()).length()*.53,gap+27)
   $('width').textContent='夹持净宽 '+(gap*2).toFixed(2)+' mm'
+  mark();sequence()
   const problem=validate();valid=!problem;$('run').disabled=!valid
-  message(problem?'方案需要调整':'准备就绪',problem||'实际接触由 FEM 求解。预演仅显示夹爪的目标位移。')
+  message(problem?'方案需要调整':'准备就绪',problem||'预演按理想夹持显示目标。运行后可回放实际姿态与指力。')
   clearGroup(points)
   const vs=pointsList.filter(row=>row.every(Number.isFinite)).map(w=>V().fromArray(w,1))
   for(const [i,v] of vs.entries()){
@@ -163,21 +285,37 @@ function show(ms){
   $('scrub').value=ms;$('clock').textContent=Math.round(ms)+' ms'
   $('mode').textContent=frames.length?'求解回放':'姿态预览'
   $('play').textContent=playing?'暂停':frames.length?'▶ 回放':'▶ 预演'
+  let phaseIndex=pointsList.findIndex(r=>r[0]>=ms)
+  if(phaseIndex<0)phaseIndex=pointsList.length
+  const buttons=[...$('sequence').children]
+  buttons.forEach((b,i)=>b.classList.toggle('active',i===phaseIndex))
+  $('phase').textContent=buttons[phaseIndex]?.textContent||''
+  gripper.rotation.z=0
   const pos=gripper.position
   pos.set(0,0,0);object.position.set(0,0,0);object.quaternion.identity()
   let half=[gap+.15,gap+.15]
   if(frames.length){
     const f=frames[Math.min(frames.length-1,Math.round(ms/10))]
     pos.fromArray(f[3]);object.position.fromArray(f[1])
+    gripper.rotation.z=(f[6]||0)*deg
+    if(f[7])$('phase').textContent='松开'
+    else if(finish()==='release'&&ms>pointsList.at(-1)[0])$('phase').textContent='等待承重'
     const [w,x,y,z]=f[2];object.quaternion.set(x,y,z,w)
     half=f[4].map(q=>Math.max(.1,q-5.6))
     $('width').textContent='左右指力 '+f[5].map(v=>v.toFixed(2)).join(' / ')+' N'
   } else if(valid){
+    $('width').textContent='夹持净宽 '+(gap*2).toFixed(2)+' mm'
     for(let i=1;i<pointsList.length;i++){
       const a=pointsList[i-1],b=pointsList[i]
       if(ms<a[0])break
-      pos.fromArray(a,1).lerp(V().fromArray(b,1),Math.min(1,(ms-a[0])/(b[0]-a[0])))
+      const k=Math.min(1,(ms-a[0])/(b[0]-a[0]))
+      pos.fromArray(a,1).lerp(V().fromArray(b,1),k)
+      gripper.rotation.z=deg*(yaws[i-1]+k*(yaws[i]-yaws[i-1]))
     }
+  }
+  if(!frames.length&&valid){
+    object.position.copy(pos);object.quaternion.copy(gripper.quaternion)
+    if(finish()==='release'&&ms>pointsList.at(-1)[0])half.fill(Math.min(34.4,gap+.15+.025*(ms-pointsList.at(-1)[0])))
   }
   jaws.forEach((jaw,i)=>jaw.position.y=(i?1:-1)*half[i])
   render()
@@ -196,13 +334,14 @@ $('play').onclick=()=>{
   if(playing)requestAnimationFrame(animate);else show(num('scrub'))
 }
 function cancelPick(){
-  anchor=null;picking=false;clearGroup(focus);$('pick').textContent='在模型上选取两个夹持点'
+  single=false;markers.visible=true;anchor=null;picking=false;clearGroup(focus);$('pick').textContent='在模型上选取两个夹持点'
   $('hint').textContent='选择相对的两个面，连线将对齐夹爪闭合方向。也可直接编辑坐标。'
+  if(region)$('hint').textContent='已保留两个表面点，橙红色连线表示闭合方向。'
   gripper.visible=true;points.visible=true;pathLine.visible=true;renderer.domElement.style.cursor='';render()
 }
 $('pick').onclick=()=>{
   if(picking)return cancelPick()
-  refresh();picking=true;gripper.visible=false;points.visible=false;pathLine.visible=false
+  refresh();markers.visible=false;picking=true;gripper.visible=false;points.visible=false;pathLine.visible=false
   $('pick').textContent='取消选点';$('hint').textContent='点击第一处接触面。可旋转视角找到背面。'
   renderer.domElement.style.cursor='crosshair';render()
 }
@@ -241,24 +380,23 @@ for(const evt of ['pointerup','pointercancel','lostpointercapture'])
 let down
 renderer.domElement.addEventListener('pointerdown',e=>down=[e.clientX,e.clientY])
 renderer.domElement.addEventListener('pointerup',e=>{
-  if(!picking||!down||e.button||Math.hypot(e.clientX-down[0],e.clientY-down[1])>4)return
+  if(!picking||busy||!down||e.button||Math.hypot(e.clientX-down[0],e.clientY-down[1])>4)return
   const ray=pointerRay(e)
   const hit=ray.intersectObject(part)[0]
   if(!hit)return
+  if(single){
+    const dir=hit.face.normal.clone().transformDirection(part.matrixWorld).negate()
+    if(dir.dot(ray.ray.direction)<0)dir.negate()
+    const hits=new T.Raycaster(hit.point,dir,.05).intersectObject(part)
+    if(!hits.length){$('hint').textContent='未找到对侧，换一个位置或用两点模式。';return}
+    choose(hit.point,hits.at(-1).point);return
+  }
   if(!anchor){
     anchor=hit.point.clone()
     solid(new T.SphereGeometry(1.1),0xe2444b,focus).position.copy(anchor)
     $('hint').textContent='已选第一点。请旋转视角并点击对侧的第二点。';render();return
   }
-  if(anchor.distanceTo(hit.point)<.5){$('hint').textContent='两个点过近，请在对侧选择第二个点。';return}
-  const c=part.worldToLocal(anchor.clone().lerp(hit.point,.5))
-  const axis=hit.point.clone().sub(anchor).normalize()
-  if(axis.y<0)axis.negate()
-  const q=new T.Quaternion().setFromUnitVectors(axis,V(0,1,0)).multiply(part.quaternion)
-  const euler=new T.Euler().setFromQuaternion(q,'XYZ')
-  xyz.forEach((k,i)=>$(k).value=c.getComponent(i).toFixed(5))
-  angle.forEach((k,i)=>$(k).value=(euler.toArray()[i]/deg).toFixed(6))
-  cancelPick();refresh();fit()
+  choose(anchor,hit.point)
 })
 function accept(buf,name){
   if(buf.byteLength>20971520)throw Error('文件上限 20 MiB')
@@ -272,7 +410,7 @@ async function loadFile(file){
 }
 async function demo(){
   $('unit').value='mm';$('mass').value='50';$('force').value='4';$('steps').value='1700'
-  pointsList=initPath();drawInputs();accept(await(await fetch('/example.stl')).arrayBuffer(),'圆柱 · 10 × 62.5 mm')
+  pointsList=initPath();yaws=[0,0];$('finish').value='legacy';drawInputs();accept(await(await fetch('/example.stl')).arrayBuffer(),'圆柱 · 10 × 62.5 mm')
 }
 $('file').onchange=e=>loadFile(e.target.files[0])
 $('demo').onclick=demo
@@ -280,7 +418,10 @@ $('drop').ondragover=e=>e.preventDefault()
 $('drop').ondrop=e=>{e.preventDefault();loadFile(e.dataTransfer.files[0])}
 $('unit').onchange=create
 $('center').onclick=reset
-for(const id of [...angle,...xyz,'steps','mass','force','proxy','auto','budget'])$(id).oninput=()=>{cancelPick();refresh()}
+for(const id of [...angle,...xyz,'steps','mass','force','proxy','auto','budget'])$(id).oninput=()=>{
+  if([...angle,...xyz].includes(id))region=null
+  cancelPick();refresh()
+}
 for(const id of ['above','front','fit'])$(id).onclick=()=>fit(id)
 function encoded(){
   let s='',a=new Uint8Array(buffer)
@@ -295,7 +436,9 @@ $('plan').onclick=()=>{
 function restore(p,buf){
   $('unit').value=p.unit;$('mass').value=p.mass_g;$('force').value=p.force_N;$('steps').value=p.steps
   $('budget').value=p.budget_mib||0;$('auto').checked=p.auto;$('proxy').checked=p.allow_proxy
-  pointsList=p.path;drawInputs();accept(buf,'已载入抓取方案')
+  $('finish').value=p.motion?.end||'legacy'
+  pointsList=p.path;yaws=p.motion?.yaw_deg||p.path.map(()=>0);drawInputs();accept(buf,'已载入抓取方案')
+  region=p.contacts_mm||null
   xyz.forEach((k,i)=>$(k).value=p.center[i])
   const rot=new T.Matrix4().set(...p.rotation[0],0,...p.rotation[1],0,...p.rotation[2],0,0,0,0,1)
   const euler=new T.Euler().setFromRotationMatrix(rot,'XYZ')
@@ -305,7 +448,12 @@ function restore(p,buf){
 $('load').onchange=async e=>{
   try{
     const p=JSON.parse(await e.target.files[0].text())
-    if(p.version!==1||p.stl.length>28000000||!Array.isArray(p.path)||p.path.length>64||p.path.some(row=>row.length!==4))throw Error('无效的方案文件')
+    const vector=(a,n)=>Array.isArray(a)&&a.length===n&&a.every(Number.isFinite)
+    if(p.version!==1||typeof p.stl!=='string'||p.stl.length>28000000||!Array.isArray(p.path)
+      ||p.path.length<2||p.path.length>64||p.path.some(row=>!vector(row,4))
+      ||!vector(p.center,3)||!Array.isArray(p.rotation)||p.rotation.length!==3||p.rotation.some(r=>!vector(r,3))
+      ||(p.contacts_mm&&(!Array.isArray(p.contacts_mm)||p.contacts_mm.length!==2||p.contacts_mm.some(r=>!vector(r,3))))
+      ||(p.motion&&(!['hold','release'].includes(p.motion.end)||!vector(p.motion.yaw_deg,p.path.length))))throw Error('无效的方案文件')
     restore(p,Uint8Array.from(atob(p.stl),c=>c.charCodeAt(0)).buffer)
   }catch(err){message('无法读取方案',String(err))}
 }
@@ -347,12 +495,19 @@ async function watch(){
       link('配置','config.json');link('结果',''+r.report);link('模型','object_mm.stl');link('轨迹','trajectory.json')
     }
     if(r.score){
+      if(['hold','release'].includes(r.score.task))link('动作','motion.json')
       frames=await api(root+'replay.json')
       if(frames.length){
         playing=false;$('scrub').max=frames.at(-1)[0];show(+$('scrub').max)
       }
       $('note').textContent=r.error||('保持窗 '+r.score.holding_window_s.toFixed(3)+' s · 相对滑移 '+(r.score.relative_slip_mm?.toFixed(3)??'—')+' mm · 抬升达标 '+(r.score.lifted?'是':'否')+' · 双指承载且离台 '+(r.score.held?'是':'否'))
     }
+    if(['release','hold'].includes(r.score?.task)&&r.score.final_mm){
+      const s=r.score
+      $('note').textContent=r.error||('抬升 '+s.peak_height_mm.toFixed(1)+' mm · 末点误差 '+s.final_error_mm.toFixed(2)+' mm · 实际转角 '+s.final_yaw_deg.toFixed(1)+'° · '+(s.held?'双指承载':'承载不足')+
+        (s.task==='release'?(s.released?' · 已落台松开':' · 放置未通过'):'')+(s.tracked?'':' · 轨迹偏差超限')+(s.settled?'':' · 末段未稳定'))
+    }
+    showCenters(r.contact);render()
     if(r.phase==='tuned')$('note').textContent='已选择 '+r.chosen+' · 综合耗时 '+r.scores[r.chosen].toFixed(2)+' ms'
     lock(false)
   }catch(e){message('连接中断，正在重试',String(e));setTimeout(watch,2000)}

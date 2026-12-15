@@ -1,6 +1,6 @@
 # 磁性触觉皮肤统一物理仿真引擎（tactile_sim · v0.3.1）
 
-> **Linux 开发分支**　[FR3 三维抓取与 GPU 调优](docs/STUDIO.md) · 安装网格依赖并重新编译后运行 `bash tools/studio.sh`。
+> **Linux 开发分支**　[FR3 三维抓取与 GPU 调优](docs/STUDIO.md) · 可选择抓取部位，编排移送、转向和放置动作。安装网格依赖并重新编译后运行 `bash tools/studio.sh`。见 [FEM 对照与动作验证](docs/GRASP_CHECKS.md)。
 
 > **版本说明**：本仓库自 `v0.3.0` 起将原有 G1 双足磁性鞋垫插件与 FR3 双指磁性触觉指垫统一至同一套 **C++17 / CUDA + MuJoCo 4.0.1 原生插件**（`libtactile_sim.so` + `libtactile_mujoco.so`）。  
 > **`v0.3.1` 重点更新**（对应内部数值验收里程碑 `v1.0-rc1`）：

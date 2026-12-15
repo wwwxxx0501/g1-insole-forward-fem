@@ -304,7 +304,7 @@ static int search_until(const Layout* input,const void* tangent,LinearMemory* me
  };
  const size_t load_bytes=sizeof(double)*4*a.nface*a.order;
  const double* active_loads=nullptr;
- auto assess=[&](double* q,const double* old,double* v){
+ auto assess=[&](double* q,const double* old,double* v,bool same_residual=false){
   a.u=q;a.certified_gaps=(scratch.inactive_faces && a.prune_faces && !use_lagged && a.kind==2)?m.gaps:nullptr;a.lagged=active_loads!=nullptr;a.mesh_pure_lag=a.mesh_pure_ipc && active_loads;cudaError_t rc;
   {tactile::PhaseSpan phase(times,s,tactile::Geometry);
    a.link_masks=(a.kind==5 && a.chain_candidates)?scratch.link_masks:nullptr;
@@ -321,9 +321,14 @@ static int search_until(const Layout* input,const void* tangent,LinearMemory* me
    else if(a.kind==2)refresh_box_face<<<a.nface,64,0,s>>>(a.nface,a.order,a.tri,a.X,q,a.pose,a.shape,const_cast<double*>(a.weights),active_loads!=nullptr);
    rc=cudaPeekAtLastError();}
   if(rc!=cudaSuccess)return false;
-  {tactile::PhaseSpan phase(times,s,tactile::Residual);rc=equilibrium_mode(&a,m.face_free,s,active_loads);}
-  if(rc!=cudaSuccess)return false;
-  if(anchor && kappa>0.)proximal_residual<<<(n+127)/128,128,0,s>>>(a.nf,a.free_id,q,anchor,kappa,a.nodal);
+  // Even at identical u, geometry_bounds can tighten the gap lower
+  // bound using the last assessment's BVH certificate. Always refresh
+  // geometry and reduce the full witness, including that new gap.
+  if(!same_residual){
+   {tactile::PhaseSpan phase(times,s,tactile::Residual);rc=equilibrium_mode(&a,m.face_free,s,active_loads);}
+   if(rc!=cudaSuccess)return false;
+   if(anchor && kappa>0.)proximal_residual<<<(n+127)/128,128,0,s>>>(a.nf,a.free_id,q,anchor,kappa,a.nodal);
+  }
   {tactile::PhaseSpan phase(times,s,tactile::Witness);
    if(a.fast_witness)report_state<float><<<tiles,128,0,s>>>(a.nf,a.nt,a.nface,a.nodal,a.J,m.gaps,scratch.partials);
    else report_state<<<tiles,128,0,s>>>(a.nf,a.nt,a.nface,a.nodal,a.J,m.gaps,scratch.partials);
@@ -332,6 +337,12 @@ static int search_until(const Layout* input,const void* tangent,LinearMemory* me
  };
  auto phase=[&](int ph){auto& k=scratch.cached_lu;if(k.equilibrate && ph==CUDSS_PHASE_FACTORIZATION)lu_krylov::diagonal<<<(n+127)/128,128,0,s>>>(n,m.ip,m.col,m.values,k.old_diag,k.scale,true);tactile::PhaseSpan timer(times,s,ph==CUDSS_PHASE_FACTORIZATION?tactile::Factor:ph==CUDSS_PHASE_SOLVE?tactile::Backsolve:tactile::Analysis);return cudssExecute(m.handle,ph,m.config,m.data,m.matrix,m.xmat,m.bmat)==CUDSS_STATUS_SUCCESS;};
  double cached[4]{};bool reusable=false,have_factor=scratch.numeric_available;
+ // Only reuse a full FP64 stationary evaluation from this iteration.
+ // A cached line-search witness may describe a swept segment, so it must
+ // still be certified at (comm,comm) before convergence is accepted.
+ const char* reuse_env=std::getenv("TACTILE_PURE_REUSE_STATIONARY");
+ const bool reuse_stationary=a.mesh_pure_ipc && !a.fast_witness &&
+     (!reuse_env || std::strcmp(reuse_env,"0")!=0);
  const char* mapping=std::getenv("TACTILE_HOST_PLANE_TRIAL_K");
  const float host_k=mapping?std::atof(mapping):0.f;
  double previous_l2=0.;
@@ -339,6 +350,7 @@ static int search_until(const Layout* input,const void* tangent,LinearMemory* me
  for(int it=0;it<max_rounds;++it){
   if(SolveClock::now()>=deadline){error=8;break;}
   double v[4];
+  bool stationary=reuse_stationary && !reusable;
   if(reusable){std::copy_n(cached,4,v);a.u=m.comm;reusable=false;}
   else if(!assess(m.comm,m.comm,v)){error=1;break;}
   if(it==0 && !use_lagged && a.kind!=tactile::Plane && !(v[2]>0.)){
@@ -366,7 +378,7 @@ static int search_until(const Layout* input,const void* tangent,LinearMemory* me
     double w[4];if(!assess(m.trial,m.trial,w)){error=1;break;}
     chosen=w[2]>0.&&w[3]>0.&&std::isfinite(w[0])&&std::isfinite(w[1])&&
         (!base_feasible || (w[1]<.9*v[1]&&w[0]<=1.25*v[0]));
-    if(chosen){cudaMemcpyAsync(m.comm,m.trial,sizeof(double)*3*m.nfull,cudaMemcpyDeviceToDevice,s);std::copy_n(w,4,v);a.u=m.comm;break;}
+    if(chosen){stationary=false;cudaMemcpyAsync(m.comm,m.trial,sizeof(double)*3*m.nfull,cudaMemcpyDeviceToDevice,s);std::copy_n(w,4,v);a.u=m.comm;break;}
     if(!assess(m.comm,m.comm,v)){error=1;break;}
    }
    if(std::getenv("TACTILE_PURE_TRACE"))std::fprintf(stderr,"POSE_SEED chosen=%d max=%g L2=%g\n",chosen,v[0],sqrt(v[1]));
@@ -396,7 +408,7 @@ static int search_until(const Layout* input,const void* tangent,LinearMemory* me
    if(!(v[2]>0.) || !(v[3]>0.) || !std::isfinite(v[1])){error=2;break;}
   }
   if(a.mesh_pure_ipc && v[0]<=inner && v[1]<=inner_l2){
-   if(!assess(m.comm,m.comm,v)){error=1;break;}
+   if(!assess(m.comm,m.comm,v,stationary)){error=1;break;}
    row.residual=v[0];row.l2=sqrt(v[1]);row.J=v[2];row.d=v[3];
   }
   if(v[0]<=inner && v[1]<=inner_l2 && !(a.kind==1 && a.stop_N>1.e-4 && it==0 && v[0]>1.e-12)){

@@ -81,6 +81,12 @@ def _run(args,return_result,step_driver=None):
  if getattr(args,'trajectory',None):
   if not mesh_backend or args.task!='smoke':raise ValueError('trajectory requires external mesh smoke')
   trajectory=validate(json.loads(Path(args.trajectory).read_text()),args.steps*step_ratio)
+ motion=None
+ if getattr(args,'motion',None):
+  from grasp_actions import validate_motion,score_motion
+  if trajectory is None or not pure_mesh or manifest or getattr(args,'resume_pre',None):
+   raise ValueError('motion requires a fresh Pure IPC STL trajectory')
+  motion=validate_motion(json.loads(Path(args.motion).read_text()),trajectory,args.steps*step_ratio)
  kind={'cylinder':'cylinder','sphere':'sphere'}.get(args.task,'box')
  shape={'box':[.006,.0025,.010],'sphere':[.005],'cylinder':[.005,.010]}[kind]
  if mesh_backend or getattr(args,'payload_half_mm',None) is not None:
@@ -203,7 +209,7 @@ def _run(args,return_result,step_driver=None):
   opts.pop('box_search',None);opts.update(kind='auto',mesh_environment=args.mesh_environment,subdiv=args.mesh_subdiv)
   online=dict(online,fp32=int(getattr(args,"mesh_production_flags",False) and not(getattr(args,"clean64",False) or getattr(args,"mesh_cached64",False))),cached_lu=int(not getattr(args,"clean64",False) and (getattr(args,"mesh_production_flags",False) or getattr(args,"mesh_cached64",False))),compact_features=0)
  pair=NativePair(lib,m,d,solver_options=online,**opts)
- # The controller uses only the set point, encoders and measured pad wrenches.
+ # Placement additionally uses measured table support as a release interlock.
  # Payload and jaw relative motion is scored after stepping.
  jaw=d.ctrl[7:9].copy();setforce=start_force;alarms=[];action_failures=[];previous_snapshot=None;switched=False;prev=np.zeros((2,6));rows=[]
  object_offset=np.zeros(3);integral_cart=np.zeros(3);admit=np.zeros(3);turn=np.zeros(3);previous_shear=np.zeros(2);alarm_latched=False
@@ -232,6 +238,9 @@ def _run(args,return_result,step_driver=None):
  if pure_mesh:diag['initial_clamp_N']=start_force
  if pure_mesh and args.task=='smoke':diag['lift_feedforward']='declared gravity load at the jaw midpoint, ramped during lift'
  diag['solver_options']=online
+ if motion:
+  diag['motion']=motion
+  if motion['end']=='release':diag['controller']+=' with simulated table reaction release interlock'
  if trajectory is not None:diag['trajectory_mm']=trajectory.tolist()
  diag['mesh_lift_target_mm']=float(getattr(args,'mesh_lift_mm',35.))
  diag['pure_ipc']=dict(enabled=os.getenv('TACTILE_MESH_PURE_IPC')=='1',c_fv=float(os.getenv('TACTILE_PURE_C_FV','.5')),c_vf=float(os.getenv('TACTILE_PURE_C_VF','.5')),c_ee=float(os.getenv('TACTILE_PURE_C_EE','.35')))
@@ -273,12 +282,22 @@ def _run(args,return_result,step_driver=None):
   x=np.clip((i-t)/dur,0.,1.)
   return x*x*x*(10-15*x+6*x*x) if args.task.startswith('usb') else x
  try:
+    opening=False
     for step in range(first_step,args.steps):
        i=step*step_ratio
        applied=d.xfrc_applied[bid,:3].copy()
        fast=args.task in ('sphere','cylinder','smoke','usb_align','usb_insert')
        lift0=170 if fast else 450;lift_steps=220 if fast else 400
        if trajectory is not None:lift0, lift_steps=trajectory[0,0],trajectory[1,0]-trajectory[0,0]
+       desired_rot=quat0
+       if motion:
+          yaw_target=float(np.interp(i,trajectory[:,0],motion['yaw_deg']))
+          desired_rot=Rotation.from_euler('z',yaw_target,degrees=True).as_matrix()@quat0
+          # The free payload can lag several mm behind the commanded point.
+          # A place action uses the preceding simulated table reaction as
+          # an interlock, with no position reset or artificial payload force.
+          if motion['end']=='release' and i>=trajectory[-1,0] and rows:
+             opening=opening or rows[-1]['native_table_N']>0.
        perf.begin();tick=time.perf_counter();ev0.record()
        if not (resumed_pending and step==first_step):
         target=mid+[.055*ramp(i,400,250) if args.task=='cylinder' else 0.,0.,(.001*getattr(args,'mesh_lift_mm',35.) if mesh_backend and args.task=='smoke' else .035)*ramp(i,lift0,lift_steps)]
@@ -331,7 +350,7 @@ def _run(args,return_result,step_driver=None):
            jac2=np.zeros_like(jac);rotj2=np.zeros_like(jac)
            mj.mj_jacSite(m,d,jac2,rotj2,sites[1]);jac=(jac+jac2)*.5;rotj=(rotj+rotj2)*.5
            integral_cart=np.clip(integral_cart+.002*(target-midpoint),-.0003,.0003)
-        rot=d.site_xmat[sites[0]].reshape(3,3);orient=.5*sum(np.cross(rot[:,j],(Rotation.from_rotvec(turn).as_matrix()@quat0 if args.task.startswith('usb') else quat0)[:,j]) for j in range(3))
+        rot=d.site_xmat[sites[0]].reshape(3,3);orient=.5*sum(np.cross(rot[:,j],(Rotation.from_rotvec(turn).as_matrix()@quat0 if args.task.startswith('usb') else desired_rot)[:,j]) for j in range(3))
         J=np.concatenate([jac[:,:7],rotj[:,:7]],axis=0)
         delta=J.T@np.linalg.solve(J@J.T+np.eye(6)*1.e-5,np.r_[target-midpoint+(integral_cart-.02*(jac[:,:7]@d.qvel[:7]) if args.task.startswith('usb') else 0),orient-(.02*(rotj[:,:7]@d.qvel[:7]) if args.task.startswith('usb') else 0)])
         goals=d.qpos[:7]+np.clip(delta,-.07,.07)
@@ -343,6 +362,8 @@ def _run(args,return_result,step_driver=None):
            other_jac=np.zeros_like(jac)
            mj.mj_jacSite(m,d,other_jac,None,sites[1])
            support=-mass*m.opt.gravity*ramp(i,lift0,lift_steps)
+           if motion and motion['end']=='release':
+              support*=1.-ramp(i,trajectory[-1,0],80)
            d.qfrc_applied[:7]+=.5*(jac[:,:7]+other_jac[:,:7]).T@support
         if hall_control:
            observation=None
@@ -372,7 +393,11 @@ def _run(args,return_result,step_driver=None):
                  setforce+=np.clip(desired_force-setforce,0.,step_ratio)
                  gain=.000010;limit=.000050
         if not hall_control:previous_shear=shear.copy()
-        jaw+=step_ratio*np.clip((normal-setforce)*gain,-limit,limit);jaw=np.clip(jaw,0.,.04);d.ctrl[7:9]=jaw
+        if opening:
+           setforce=0.
+           jaw+=step_ratio*.000025
+        else:jaw+=step_ratio*np.clip((normal-setforce)*gain,-limit,limit)
+        jaw=np.clip(jaw,0.,.04);d.ctrl[7:9]=jaw
         applied=np.zeros(3)
         if args.task.startswith('pull_'):applied[2]=-args.pull_N*ramp(i,950,args.pull_ramp_ms)
         if args.task=='sphere' and 600<=i<610:applied[0]=1.
@@ -416,6 +441,14 @@ def _run(args,return_result,step_driver=None):
        if trajectory is not None:
           rows[-1].update(target_mm=((target-mid)*1000).tolist(),jaw_mid_mm=((midnow-mid)*1000).tolist(),
                           payload_quat_wxyz=d.qpos[adr+3:adr+7].tolist(),jaw_q_mm=(d.qpos[7:9]*1000).tolist())
+       if trajectory is not None and pure_mesh and step==round(lift0/step_ratio):
+          from grasp_actions import grip_centers
+          diag['grip_centers']=grip_centers(pair,d,sites,bid,prev,step)
+       if motion:
+          # Post-step wrist orientation is read from independent scoring data.
+          wrist=score_data.site_xmat[sites[0]].reshape(3,3)@quat0.T
+          rows[-1].update(target_yaw_deg=yaw_target,opening=bool(opening),
+                          wrist_yaw_deg=float(np.degrees(np.arctan2(wrist[1,0],wrist[0,0]))))
        if hall_control:
           last_hall=np.array(raw[:,6:]*1e6).reshape(18,3)
           if observation is not None:rows[-1]['hall_observation']=observation
@@ -536,6 +569,9 @@ def _run(args,return_result,step_driver=None):
      for side in (0,1):lib.mesh_recovery_counts(d._address,side,counts[side].ctypes.data)
      diag['recovery']=dict(refresh32_enabled=os.getenv('TACTILE_PURE_REFRESH32')=='1',pose_retry_enabled=os.getenv('TACTILE_PURE_POSE_RETRY')=='1',
                            refresh32_per_pad=counts[:,0].tolist(),four_pose_per_pad=counts[:,1].tolist())
+    if motion:
+       diag['standard_lift_score']=result
+       result=score_motion(rows,trajectory,motion,diag['complete'])
     diag['task_score']=result;diag['action_pass']=bool(result['passed'])
     drop=next((x for x in action_failures if x['reason']=='payload dropped'),None)
     if drop:
@@ -547,6 +583,7 @@ def _run(args,return_result,step_driver=None):
  return diag if return_result else bool(diag['complete'] and diag['action_pass'])
 def parser():
  parser=argparse.ArgumentParser()
+ parser.add_argument('--motion',type=Path,help='Per-waypoint yaw_deg and final hold/release action')
  parser.add_argument('--trajectory',type=Path,help='JSON list of [ms,dx_mm,dy_mm,dz_mm] relative to jaw midpoint')
  parser.add_argument('--grip-x-mm',type=float,default=0.,help='Shift grasp centre along world X on a manifested payload')
  parser.add_argument('--payload-yaw-deg',type=float,default=0.,help='Yaw about the declared grip point, world Z')

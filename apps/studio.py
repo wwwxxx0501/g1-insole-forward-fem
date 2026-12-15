@@ -15,6 +15,7 @@ import uuid
 import numpy as np
 from autotune import atomic_json
 from grasp_path import validate
+from grasp_actions import validate_motion
 
 ROOT=Path(__file__).resolve().parents[1]
 WEB=ROOT/'studio'
@@ -41,7 +42,31 @@ def parse(plan):
     steps=plan['steps']
     if type(steps)!=int or not 1650<=steps<=10000:raise ValueError('Use 1650–10000 steps')
     path=validate(plan['path'],steps)
+    if 'motion' in plan:
+        validate_motion(plan['motion'],path,steps)
     return center,R,mass,force,scale,steps,path
+
+
+def selected_region(plan,mesh):
+    # Mesh vertices have already been moved into the initial gripper frame.
+    if plan.get('contacts_mm') is None:
+        return None
+    import trimesh
+    pts=np.asarray(plan['contacts_mm'],dtype=float)
+    if pts.shape!=(2,3) or not np.isfinite(pts).all():
+        raise ValueError('需要两个有限的表面坐标')
+    pair=(pts-np.asarray(plan['center']))@np.asarray(plan['rotation']).T
+    if (np.linalg.norm(pair.mean(axis=0))>.002 or np.max(abs(pair[:,[0,2]]))>.002
+            or abs(pair[0,1]-pair[1,1])<.5):
+        raise ValueError('抓取点与夹爪中心或闭合方向不一致，请重新选点')
+    _,distance,faces=trimesh.proximity.closest_point_naive(mesh,pair)
+    if np.max(distance)>.002 or not np.isfinite(distance).all():
+        raise ValueError('夹持点偏离模型表面，请重新选点')
+    normals=mesh.face_normals[faces]
+    return dict(clamp_span_mm=float(abs(pair[0,1]-pair[1,1])),
+                points_gripper_mm=pair.tolist(),surface_error_mm=distance.tolist(),
+                face_ids=faces.tolist(),normal_alignment=(np.sign(pair[:,1])*normals[:,1]).tolist())
+
 
 def prepare(job,plan):
     from prepare_mesh_target import load,audit_for_binding
@@ -52,6 +77,7 @@ def prepare(job,plan):
     if not (np.all(center>=mesh.bounds[0]-.001) and np.all(center<=mesh.bounds[1]+.001)):
         raise ValueError('Grasp centre outside object bounds')
     mesh.vertices=(mesh.vertices-center)@R.T
+    region=selected_region(plan,mesh)
     half=np.max(np.abs(mesh.vertices),axis=0)
     half[2]=-mesh.bounds[0,2]
     if min(half)<=0 or half[1]>32.6:raise ValueError('Check table height and gripper clearance (max half-width 32.6 mm)')
@@ -66,8 +92,13 @@ def prepare(job,plan):
          '--mesh-half-mm',*map(str,half),'--mesh-scale','0.001','--mass-kg',str(mass),
          '--clamp-N',str(force),'--mesh-lift-mm',str(path[-1,3]),'--trajectory','trajectory.json',
          '--mesh-environment','convex_hull_proxy' if proxy else 'exact_convex']
-    data=dict(plan=plan,sha256=hashlib.sha256(original.read_bytes()).hexdigest(),audit=audit,
-              environment=cmd[-1],half_mm=half.tolist(),argv=cmd)
+    environment=cmd[-1]
+    if 'motion' in plan:
+        motion=validate_motion(plan['motion'],path,steps)
+        atomic_json(job/'motion.json',motion)
+        cmd.extend(['--motion','motion.json'])
+    data=dict(plan=plan,selected_region=region,sha256=hashlib.sha256(original.read_bytes()).hexdigest(),audit=audit,
+              environment=environment,half_mm=half.tolist(),argv=cmd)
     atomic_json(job/'config.json',data)
     return cmd
 
@@ -94,7 +125,8 @@ def worker(job):
         sp.run([sys.executable,'apps/autotune.py','fr3'],cwd=ROOT,env=env,check=True,timeout=1500)
     else:
         env['TACTILE_AUTOTUNE']='0'
-    for name in ('object_mm.stl','trajectory.json'):
+    for name in ('object_mm.stl','trajectory.json','motion.json'):
+        if name not in cmd:continue
         cmd[cmd.index(name)]=str(job/name)
     status(job,'running',steps=plan['steps'])
     p=sp.run([sys.executable,*cmd,'--output',str(job)],cwd=ROOT,env=env)
@@ -106,10 +138,16 @@ def worker(job):
     for r in rows:
         if 'target_mm' in r and (r['frame']%10==0 or r is rows[-1]):
             frames.append([r['frame'],r['payload_motion_mm'],r['payload_quat_wxyz'],
-                           r['jaw_mid_mm'],r['jaw_q_mm'],[abs(w[2]) for w in r['wrench']]])
+                           r['jaw_mid_mm'],r['jaw_q_mm'],[abs(w[2]) for w in r['wrench']],r.get('wrist_yaw_deg',0),r.get('opening',False)])
     atomic_json(job/'replay.json',frames)
+    contact=report.get('grip_centers')
+    if contact and contact['valid'] and plan.get('contacts_mm'):
+        targets=np.asarray(json.loads((job/'config.json').read_text())['selected_region']['points_gripper_mm'])
+        observed=np.asarray([c['object_mm'] for c in contact['centers']])
+        delta=observed[np.argsort(observed[:,1])]-targets[np.argsort(targets[:,1])]
+        contact['error_mm']=np.linalg.norm(delta,axis=1).tolist()
     success=p.returncode==0 and report.get('action_pass') and report.get('complete')
-    status(job,'passed' if success else 'failed',score=report.get('task_score'),
+    status(job,'passed' if success else 'failed',contact=contact,score=report.get('task_score'),
            done=len(rows),error=report.get('error'),report=path.name,
            elapsed_ms=report.get('performance',{}).get('loop_ms'))
 
@@ -189,7 +227,7 @@ class Handler(BaseHTTPRequestHandler):
         if p=='/example.stl':return self.send((ROOT/'tests/assets/stl/cylinder256.stl').read_bytes(),'application/octet-stream')
         if p=='/device':
             return self.send(dict(gpu=self.server.gpu,current=queue.current.name if queue.current else None))
-        m=re.fullmatch(r'/jobs/([0-9a-f]{32})/(status|config.json|plan.json|replay.json|object_mm.stl|trajectory.json|source.stl|run.log|smoke_\d+_calibrated.json)',p)
+        m=re.fullmatch(r'/jobs/([0-9a-f]{32})/(status|config.json|plan.json|replay.json|object_mm.stl|trajectory.json|motion.json|source.stl|run.log|smoke_\d+_calibrated.json)',p)
         if not m:return self.send_error(404)
         job=job_path(m[1])
         if not (job/'status.json').exists():return self.send_error(404)
