@@ -44,21 +44,23 @@ def chain_tractions(pos,before,area,w,offset,spec):
     values=np.zeros_like(p);values[act]=np.einsum('nji,nj->ni',rot,n-.3*phi[:,None]*slip)*load[:,None]
     force[mask]=values
     return force
-def score(pair,prev,wrench,kind):
+def score(pair,prev,wrench,kind,*,mesh_names=None):
     model=pair.model
     results=[];pair.get_state()
     for i,(old,prior,anchor) in enumerate(prev):
         p=pair.pads[i];u=p.q.get();pose=p.pose.get();rule=p.rule.get()
         spec=None
         if kind=='chain':
-            size=7+30*24+rule.shape[0]*rule.shape[1]
+            # Match BoundPad's runtime chain allocation, including short chains.
+            count=sum(model.geom(g).name.startswith('segment_') for g in range(model.ngeom))
+            size=7+30*count+rule.shape[0]*rule.shape[1]
             buf=[x for x in p.memory if x.dtype==np.float64 and x.ndim==1 and x.size==size]
-            assert len(buf)==1;spec=buf[0].get()[:7+24*24]
+            assert len(buf)==1;spec=buf[0].get()[:7+24*count]
         geometry={'sphere':('sphere',5.,0.),'cylinder':('cylinder',5.,10.)}.get(kind)
         provider=None;extra=None
         if kind=='mesh':
             from mesh_numpy_reference import MeshReference
-            g=model.geom('object_native' if any(model.geom(i).name=='object_native' for i in range(model.ngeom)) else 'object_visual').id;mid=model.geom_dataid[g]
+            g=model.geom(mesh_names[i] if mesh_names is not None else 'object_native' if any(model.geom(i).name=='object_native' for i in range(model.ngeom)) else 'object_visual').id;mid=model.geom_dataid[g]
             va=model.mesh_vertadr[mid];fa=model.mesh_faceadr[mid]
             ref=MeshReference(1000*np.asarray(model.mesh_vert[va:va+model.mesh_vertnum[mid]],dtype=float),model.mesh_face[fa:fa+model.mesh_facenum[mid]])
             provider=lambda pos,before,area,w,ix:ref.tractions(pos,before,area,w,ix,pose,prior,anchor)

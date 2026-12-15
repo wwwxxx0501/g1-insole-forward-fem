@@ -171,7 +171,7 @@ extern "C" __global__ void mesh_build_caches(Layout a){
    for(int j=0;j<3;++j)for(int axis=0;axis<3;++axis)
     posed[c][j]+=a.pose[3*j+axis]*(a.X[3*node+axis]+a.u[3*node+axis]-a.pose[9+axis]);
   }
-  auto cached=build_face_cache(context->mesh,posed,a.dh_mm,context->candidates+size_t(face)*context->candidate_capacity,min(context->candidate_capacity,FaceCandidates),context->faces+face);
+  auto cached=build_face_cache(context->mesh,posed,a.dh_mm,context->candidates+size_t(face)*context->candidate_capacity,context->vertex_body ? context->candidate_capacity : min(context->candidate_capacity,FaceCandidates),context->faces+face);
   if(cached.overflow)latch_capacity(context,face,2);
   // A rejected line-search trial must not clear a contact-list overflow.
   if(!context->pure_ipc && context->failure[face]==MeshListOverflow){

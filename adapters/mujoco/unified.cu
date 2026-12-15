@@ -1,4 +1,7 @@
 #include <cstddef>
+#include <sstream>
+#include <set>
+#include "unified/cpp/contact/mesh_pure_ipc.cuh"
 #include "unified/cpp/runtime/pure_options.h"
 #include "unified/cpp/runtime/mesh_column_seed.cuh"
 #include <cstdio>
@@ -43,7 +46,9 @@ extern "C" cudaError_t local_readout(tactile::LocalHall,FilmDipoleView,const flo
 extern "C" int static_mesh_proximal_path(const Layout*,const void*,LinearMemory*,NewtonLog*,cudaStream_t,int,SearchScratch*,double*);
 namespace {
 void cuda_ok(cudaError_t r){if(r!=cudaSuccess)throw std::runtime_error(cudaGetErrorString(r));}
+#include "mesh_group.cuh"
 struct Pilot {
+ std::unique_ptr<multi::Group> group;
  std::unique_ptr<tactile::mesh::ContextOwner> mesh_context;
  std::string mesh_error;int mesh_environment_policy=-1,pure_pose4_count=0;
  bool cutoff_guard=false;float film_peak_mm=0.f;
@@ -119,7 +124,7 @@ void load_trace(Pilot& p){
  read_graph_seed(p.search_scratch,p.initial_seed);
  p.trace_pending=false;
 }
-const char* const attrs[]={"face","target","nodes","profile","segments"};
+const char* const attrs[]={"face","target","nodes","profile","segments","meshes"};
 int link_count(const mjModel* m,int i){
  const char* text=mj_getPluginConfig(m,i,"segments");
  return text?std::atoi(text):0;
@@ -639,6 +644,14 @@ void evaluate_one(const mjModel* m,mjData* d,int i,int flags,bool submit_only=fa
  auto& p=ctx(d,i);if(!p.bound)return;
  const int n=3*p.nfull;double* state=d->plugin_state+m->plugin_stateadr[i];const int state_size=m->plugin_statenum[i];double pose[12],origin[3];world_pose(d,p,pose,origin);
  for(size_t j=0;j<p.links.size();++j)world_pose(d,p,p.link_poses.data()+12*j,origin,p.links[j]);
+ // Multi-target geometry lives in the pad frame. The state tail stores
+ // prior target poses and (FR3 only) per-body tangential spring fields.
+ double* history=state+(p.chips==9?2*n:n)+13;
+ if(p.group){
+  std::fill_n(pose,12,0.);pose[0]=pose[4]=pose[8]=1.;
+  for(int k=0;k<p.group->size();k++)world_pose(d,p,p.group->now.data()+12*k,origin,p.group->geom[k]);
+  if(p.group->now!=p.group->last_eval)p.valid=false;
+ }
  // The state image carries the last pose and an incrementing commit key.
  if(!(p.valid && p.link_cache==p.link_poses && std::equal(pose,pose+12,p.current) && state[n+12]==p.prior[0] && (p.resident || (p.cached_state.size()==size_t(state_size) && std::equal(state,state+state_size,p.cached_state.begin()))))){
   bool resume=p.recover_iterate && p.link_cache==p.link_poses && state[n+12]==p.prior[0] && std::equal(pose,pose+12,p.current);
@@ -652,6 +665,13 @@ void evaluate_one(const mjModel* m,mjData* d,int i,int flags,bool submit_only=fa
   std::copy_n(pose,12,p.current);p.prior[0]=state[n+12];p.valid=false;
   const auto bytes=n*sizeof(double);
   p.just_committed=false;
+  if(p.group){
+   auto& group=*p.group;
+   group.refit(*p.mesh_context,state[n+12]==0.?group.now.data():history,p.stream);
+   if(group.anchor_size)cuda_ok(cudaMemcpyAsync(p.mesh_context->host.body_anchor,
+      history+group.now.size(),group.anchor_size*sizeof(double),cudaMemcpyHostToDevice,p.stream));
+   group.last_eval=group.now;
+  }
   if(!resume){
   {tactile::PhaseSpan upload(p.profiling?&p.times:nullptr,p.stream,tactile::Transfer);
   if(!p.links.empty()){
@@ -725,6 +745,27 @@ void evaluate_one(const mjModel* m,mjData* d,int i,int flags,bool submit_only=fa
    return status;
   };
   int ret=solve();++p.calls;
+  if(ret && p.group){
+   // Interpolate all bodies together without committing intermediate
+   // anchors or advancing the physical clock. Reject an unresolved endpoint.
+   auto& group=*p.group;
+   const auto target=group.now;
+   for(int div:{2,4}){
+    if(!ret || ret==8 || state[n+12]==0.)break;
+    cuda_ok(cudaMemcpyAsync(p.mem.comm,p.a.previous,bytes,cudaMemcpyDeviceToDevice,p.stream));
+    for(int part=1;part<=div;part++){
+     for(int j=0;j<group.size();j++){
+      auto step=plane_path_pose(history+12*j,target.data()+12*j,double(part)/div);
+      std::copy_n(step.v,12,group.now.data()+12*j);
+     }
+     group.refit(*p.mesh_context,history,p.stream);
+     ++p.retries;ret=solve();
+     if(ret)break;
+    }
+   }
+   group.now=target;
+   if(ret)throw SolverRejection(ret,i,"multi-mesh endpoint rejected, status "+std::to_string(ret));
+  }
   if(ret){
    ++p.failed_attempts;
    const bool pure_continuation=tactile::pure_rigid_seed_enabled(p.a.mesh_pure_ipc);
@@ -787,17 +828,28 @@ void evaluate_one(const mjModel* m,mjData* d,int i,int flags,bool submit_only=fa
    if(ret)throw SolverRejection(ret,i,"endpoint continuation failed, status "+std::to_string(ret));
   }
   accumulate_wrench(p,p.a);
+  if(p.group)p.group->split(p.a,p.mesh_context->device,p.stream);
   if(!p.links.empty()){
    int nq=p.a.order*p.a.nface;double* owners=const_cast<double*>(p.a.shape)+7+24*p.links.size();
    accumulate_links(p,owners,owners+nq);
    tactile::PhaseSpan download(p.profiling?&p.times:nullptr,p.stream,tactile::Transfer);cuda_ok(cudaMemcpyAsync(p.link_wrenches.data(),owners+nq,p.link_wrenches.size()*sizeof(double),cudaMemcpyDeviceToHost,p.stream));
   }
-  {tactile::PhaseSpan download(p.profiling?&p.times:nullptr,p.stream,tactile::Transfer);cuda_ok(cudaMemcpyAsync(p.wrench,p.dev_wrench,6*sizeof(double),cudaMemcpyDeviceToHost,p.stream));}cuda_ok(cudaStreamSynchronize(p.stream));if(!p.resident)p.cached_state.assign(state,state+state_size);p.valid=true;
+  {tactile::PhaseSpan download(p.profiling?&p.times:nullptr,p.stream,tactile::Transfer);cuda_ok(cudaMemcpyAsync(p.wrench,p.dev_wrench,6*sizeof(double),cudaMemcpyDeviceToHost,p.stream));}cuda_ok(cudaStreamSynchronize(p.stream));if(!p.resident)p.cached_state.assign(state,state+state_size);
+  if(p.group)p.group->check(p.wrench);
+  p.valid=true;
  }
  if(flags==mjPLUGIN_PASSIVE && !p.native_observation_only){
   double fw[3],tw[3];mju_mulMatVec3(fw,d->site_xmat+9*p.site,p.wrench);mju_mulMatVec3(tw,d->site_xmat+9*p.site,p.wrench+3);
   mj_applyFT(m,d,fw,tw,origin,m->site_bodyid[p.site],d->qfrc_passive);for(int j=0;j<3;j++){fw[j]=-fw[j];tw[j]=-tw[j];}
-  if(p.links.empty())mj_applyFT(m,d,fw,tw,origin,m->geom_bodyid[p.target],d->qfrc_passive);
+  if(p.group){
+   for(int k=0;k<p.group->size();k++){
+    const double* w=p.group->wrench.data()+6*k;
+    mju_mulMatVec3(fw,d->site_xmat+9*p.site,w);
+    mju_mulMatVec3(tw,d->site_xmat+9*p.site,w+3);
+    for(int j=0;j<3;j++){fw[j]=-fw[j];tw[j]=-tw[j];}
+    mj_applyFT(m,d,fw,tw,origin,m->geom_bodyid[p.group->geom[k]],d->qfrc_passive);
+   }
+  }else if(p.links.empty())mj_applyFT(m,d,fw,tw,origin,m->geom_bodyid[p.target],d->qfrc_passive);
   else for(size_t j=0;j<p.links.size();++j){
    const double* w=p.link_wrenches.data()+6*j;
    mju_mulMatVec3(fw,d->site_xmat+9*p.site,w);mju_mulMatVec3(tw,d->site_xmat+9*p.site,w+3);
@@ -970,6 +1022,7 @@ void evaluate_pure_pair(const mjModel* m,mjData* d){
   // No p.advance yet. Discard tentative fields, displacement and pose.
   // Continuation can temporarily borrow previous_pose, never previous.
   for(auto p:{&left,&right}){
+   if(p->group)p->group->published=false;
    p->valid=false;p->recover_iterate=false;p->emitted=-1;
   }
   for(int side=0;side<2;++side){
@@ -1025,6 +1078,11 @@ extern "C" int native_phase_times(mjData* d,int id,double* out){
 extern "C" int native_ccd_time_ms(mjData* d,int id,double* out){
  auto& p=ctx(d,id);if(!p.profiling||!out)return 1;p.times.collect();out[0]=p.times.ccd_ms;out[1]=p.times.ccd_host_ms;out[2]=p.times.lagged_sync_ms;return 0;
 }
+extern "C" int mesh_body_wrenches(mjData* d,int id,int count,double* out){
+ auto& g=ctx(d,id).group;
+ if(!g || !out || count!=g->size() || !g->published)return -1;
+ std::copy(g->wrench.begin(),g->wrench.end(),out);return 0;
+}
 extern "C" int chain_wrenches(mjData* d,int id,int count,double* w){
  auto& p=ctx(d,id);
  if(!w||int(p.links.size())!=count)return 1;
@@ -1045,10 +1103,11 @@ extern "C" int prepare_mesh_target_with_topology(const mjModel* m,mjData* d,int 
    for(int j=0;j<3;++j)if(!(inertia[j]>0.) || !std::isfinite(inertia[j]) || inertia[j]>(1.+1.e-10)*(inertia[(j+1)%3]+inertia[(j+2)%3]))
     throw std::invalid_argument("target principal inertias must be finite, positive and obey the triangle inequality in kg m^2");
   }
+  if(p.group && policy!=0)throw std::invalid_argument("meshes requires disabled native mesh contact");
   const bool static_g1=p.chips==112 && p.target>=0 && m->geom_type[p.target]==mjGEOM_MESH && m->geom_bodyid[p.target]==0 && policy==0;
-  if(p.bound || faces<1 || !shape || (p.chips!=9 && !static_g1))throw std::runtime_error("G1 mesh requires a world-fixed target with native contact disabled");
+  if(p.bound || faces<1 || !shape || (p.chips!=9 && !static_g1 && !p.group))throw std::runtime_error("G1 mesh requires a world-fixed target with native contact disabled");
   if(policy!=0 && policy!=1 && policy!=2 && policy!=3)throw std::runtime_error("explicit mesh environment policy required");
-  auto host=tactile::mesh::mesh_from_model(m,p.target);
+  auto host=p.group?p.group->build(m,id,p.target):tactile::mesh::mesh_from_model(m,p.target);
   // policy 0: no native object/environment collision; policy 1: verified convex;
   // policy 2: explicit convex-hull environmental proxy, never tactile geometry.
   int pad_body=m->site_bodyid[p.site];
@@ -1107,12 +1166,13 @@ extern "C" int prepare_mesh_target_with_topology(const mjModel* m,mjData* d,int 
   std::shared_ptr<tactile::mesh::DeviceOwner> geometry;
   for(int other=0;other<m->nplugin;++other)if(other!=id && d->plugin_data[other] && m->plugin[other]==m->plugin[id]){
    auto& peer=ctx(d,other);
-   if(peer.target==p.target && peer.mesh_context)geometry=peer.mesh_context->geometry;
+   if(!p.group && !peer.group && peer.target==p.target && peer.mesh_context)geometry=peer.mesh_context->geometry;
   }
   if(!geometry)geometry=std::make_shared<tactile::mesh::DeviceOwner>(host);
   const char* curvature=std::getenv("TACTILE_MESH_CURVATURE_CAP");
   bool cap=!(curvature && !std::strcmp(curvature,"0"));
-  p.mesh_context=std::make_unique<tactile::mesh::ContextOwner>(geometry,faces,cap,skin_tri,static_g1);
+  p.mesh_context=std::make_unique<tactile::mesh::ContextOwner>(geometry,faces,cap,skin_tri,p.chips==112);
+  if(p.group)p.group->bind(*p.mesh_context,p.nfull,p.chips==9);
   p.mesh_environment_policy=policy;
   std::fill_n(shape,6,0.);shape[1]=p.mesh_context->handle();p.mesh_error.clear();return 0;
  }catch(const std::exception& e){p.mesh_error=e.what();return -1;}
@@ -1189,9 +1249,10 @@ extern "C" int bind_pilot(const mjModel* m,mjData* d,int id,const Layout* a,cons
   if(cudaMemcpy(shape,a->shape,sizeof(shape),cudaMemcpyDeviceToHost)!=cudaSuccess ||
      shape[1]!=p.mesh_context->handle())return fail("mesh handle mismatch: prepare the target for this mjData and pad");
  }
+ if(p.group && a->kind!=tactile::Mesh)return fail("meshes requires a mesh pad");
  const bool plane=a->kind==tactile::Plane;
  const int expected=a->kind==tactile::Mesh?tactile::mesh::PairSlots*nrule:plane?3:3*nrule+(a->kind==tactile::Box?2*(36+8)+3:0);
- if(a->order!=expected || (p.chips==112 && !plane && a->kind!=tactile::Sphere && a->kind!=tactile::Box && !(a->kind==tactile::Mesh && m->geom_bodyid[p.target]==0 && p.mesh_environment_policy==0)) ||
+ if(a->order!=expected || (p.chips==112 && !plane && a->kind!=tactile::Sphere && a->kind!=tactile::Box && !(a->kind==tactile::Mesh && (p.group || m->geom_bodyid[p.target]==0) && p.mesh_environment_policy==0)) ||
     (p.chips!=112 && plane))return fail("incompatible quadrature or target: select FR3 object geometry or a G1 fixed world mesh with native contact disabled");
  if(p.chips==112 && a->kind==tactile::Mesh && (!p.mesh_context->host.exact_ipc || p.mesh_context->host.pure_ipc)){
   try{bind_mesh_columns(p,*a);}catch(const std::exception& e){return fail(e.what());}
@@ -1312,6 +1373,7 @@ extern "C" int prepare_tactile_snapshot(const mjModel* m,mjData* d,int id){
  return int(rc);
 }
 extern "C" int restore_tactile_snapshot(mjData* d,int id){
+ if(ctx(d,id).group)ctx(d,id).group->published=false;
  auto& p=ctx(d,id);p.just_committed=false;p.recover_iterate=false;p.history_ready=false;p.velocity_valid=false;p.valid=false;p.emitted=-1;p.field_call=-1;
  p.last_field_step=-1;p.field_count=0;p.last_field.clear();return 0;
 }
@@ -1884,11 +1946,20 @@ extern "C" int tactile_checked_step(const mjModel* m,mjData* d,int* side,char* d
  catch(const std::exception& e){*side=-1;std::snprintf(detail,capacity,"%s",e.what());return -1;}
 }
 mjPLUGIN_LIB_INIT(register_v11_pilot){
- mjpPlugin p;mjp_defaultPlugin(&p);p.name="tactile.unified";p.attributes=attrs;p.nattribute=5;p.capabilityflags=mjPLUGIN_PASSIVE|mjPLUGIN_SENSOR;p.needstage=mjSTAGE_VEL;
+ mjpPlugin p;mjp_defaultPlugin(&p);p.name="tactile.unified";p.attributes=attrs;p.nattribute=6;p.capabilityflags=mjPLUGIN_PASSIVE|mjPLUGIN_SENSOR;p.needstage=mjSTAGE_VEL;
  p.nsensordata=[](const mjModel* m,int i,int){const char* profile=mj_getPluginConfig(m,i,"profile");return profile && !std::strcmp(profile,"g1") ? 342 : 33;};
- p.nstate=[](const mjModel*m,int i){const char* profile=mj_getPluginConfig(m,i,"profile");return (profile && !std::strcmp(profile,"g1")?3:6)*count(m,i)+13+12*link_count(m,i);};
+ p.nstate=[](const mjModel*m,int i){const char* profile=mj_getPluginConfig(m,i,"profile");
+  bool sole=profile && !std::strcmp(profile,"g1");
+  int extra=int(multi::names(m,i).size());
+  if(extra>24)return 0;
+  return (sole?3:6)*count(m,i)+13+12*link_count(m,i)+extra*(12+(sole?0:3*count(m,i)));};
  p.init=[](const mjModel*m,mjData*d,int i){auto q=std::make_unique<Pilot>();q->profiling=std::getenv("TACTILE_PROFILE_STAGES") && std::strcmp(std::getenv("TACTILE_PROFILE_STAGES"),"1")==0;const char* profile=mj_getPluginConfig(m,i,"profile");if(profile && *profile && std::strcmp(profile,"fr3") && std::strcmp(profile,"g1"))return -1;q->chips=profile && !std::strcmp(profile,"g1")?112:9;q->site=mj_name2id(m,mjOBJ_SITE,mj_getPluginConfig(m,i,"face"));q->target=mj_name2id(m,mjOBJ_GEOM,mj_getPluginConfig(m,i,"target"));q->nfull=count(m,i);
  int links=link_count(m,i);if(links<0||links>24)return -1;
+ auto names=multi::names(m,i);
+ if(!names.empty()){
+  if(links || names.size()<2 || names.size()>24)return -1;
+  q->group=std::make_unique<multi::Group>();
+ }
  for(int k=0;k<links;++k){
   int g=mj_name2id(m,mjOBJ_GEOM,("segment_"+std::to_string(k)).c_str());
   if(g<0||m->geom_type[g]!=mjGEOM_CAPSULE)return -1;
@@ -1897,9 +1968,21 @@ mjPLUGIN_LIB_INIT(register_v11_pilot){
  }
  q->link_poses.resize(12*links);q->link_intermediate.resize(12*links);q->link_wrenches.resize(6*links);if(q->site<0||q->target<0||q->nfull<=0)return -1;d->plugin_data[i]=reinterpret_cast<uintptr_t>(q.release());return 0;};
  p.destroy=[](mjData*d,int i){delete &ctx(d,i);d->plugin_data[i]=0;};
- p.reset=[](const mjModel* m,double* state,void* data,int id){std::fill_n(state,m->plugin_statenum[id],0.);if(data){auto*p=static_cast<Pilot*>(data);p->just_committed=false;p->valid=false;p->history_ready=false;p->velocity_valid=false;p->bound=false;}};
+ p.reset=[](const mjModel* m,double* state,void* data,int id){std::fill_n(state,m->plugin_statenum[id],0.);if(data){auto*p=static_cast<Pilot*>(data);p->just_committed=false;p->valid=false;p->history_ready=false;p->velocity_valid=false;p->bound=false;if(p->group)p->group->published=false;}};
  p.compute=[](const mjModel*m,mjData*d,int i,int f){try{auto& c=ctx(d,i);auto tick=std::chrono::steady_clock::now();if(f==mjPLUGIN_SENSOR)compute_sensor(m,d,i);else evaluate(m,d,i,f);if(c.profiling)c.times.host_callback_ms+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-tick).count();}catch(const std::exception&e){if(checked_step)throw;mju_error("v11 pilot: %s",e.what());}};
- p.advance=[](const mjModel*m,mjData*d,int i){auto&p=ctx(d,i);if(!p.bound||!p.valid)return;auto tick=std::chrono::steady_clock::now();double* state=d->plugin_state+m->plugin_stateadr[i];if(p.chips==9){
+ p.advance=[](const mjModel*m,mjData*d,int i){auto&p=ctx(d,i);if(!p.bound||!p.valid)return;auto tick=std::chrono::steady_clock::now();double* state=d->plugin_state+m->plugin_stateadr[i];
+ if(p.group){
+  auto& g=*p.group;
+  double* h=state+(p.chips==9?6:3)*p.nfull+13;
+  std::copy(g.now.begin(),g.now.end(),h);
+  if(g.anchor_size){
+   multi::advance_springs<<<dim3((p.nfull+127)/128,g.size()),128,0,p.stream>>>(
+     p.a,p.mem.comm,p.mesh_context->device,g.normals);
+   cuda_ok(cudaMemcpyAsync(h+g.now.size(),p.mesh_context->host.body_anchor,
+      g.anchor_size*sizeof(double),cudaMemcpyDeviceToHost,p.stream));
+   cuda_ok(cudaStreamSynchronize(p.stream));
+  }
+ }else if(p.chips==9){
   cuda_ok(cudaMemsetAsync(p.a.contact_nodes,0,p.nfull*sizeof(int),p.stream));
   mark_touching_faces<<<(p.a.nface+127)/128,128,0,p.stream>>>(p.a,p.mem.gaps);
   commit_anchors<<<(p.nfull+127)/128,128,0,p.stream>>>(p.a,p.nfull,p.mem.comm);
@@ -1924,6 +2007,7 @@ mjPLUGIN_LIB_INIT(register_v11_pilot){
  }
  std::copy_n(p.current,12,state+3*p.nfull);
  if(!p.links.empty())std::copy(p.link_poses.begin(),p.link_poses.end(),state+6*p.nfull+13);
+ if(p.group)p.group->published=true;
  state[3*p.nfull+12]+=1;p.valid=false;if(p.profiling)p.times.host_callback_ms+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-tick).count();};
  mjp_registerPlugin(&p);
 }

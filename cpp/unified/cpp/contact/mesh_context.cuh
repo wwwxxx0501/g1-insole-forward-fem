@@ -1,5 +1,6 @@
 #pragma once
 #include "mesh_pairs.cuh"
+#include <cstddef>
 namespace tactile { namespace mesh {
 constexpr int PairSlots=8;
 constexpr int FaceCandidates=256;
@@ -8,7 +9,11 @@ constexpr int FaceCandidates=256;
 constexpr int PureMaxPerFace=512, PureFrictionCap=256;
 struct FrozenFrictionPrim {double bary[3]{},lambda_lag=0.,n_lag[3]{},x_prev_obj[3]{};};
 struct DeviceContext {
- MeshView mesh;
+ MeshView mesh; // ABI prefix used by primitives.cuh
+ // Optional independent rigid targets expressed in the pad frame. Each
+ // rotation maps a material point from the previous pad frame to this one.
+ int *vertex_body=nullptr,body_stride=0;
+ double *motion=nullptr,*body_anchor=nullptr;
  bool exact_ipc=false;double exact_weight=0.;
  bool pure_ipc=false;double c_fv=.5,c_vf=.5,c_ee=.35;
  int*pure_large_faces=nullptr;int*pure_large_count=nullptr;
@@ -22,6 +27,15 @@ struct DeviceContext {
  unsigned long long* first_overflow=nullptr;
  int* failure=nullptr;int* pair_stats=nullptr;int face_count=0;int candidate_capacity=0;bool cap_curvature=true;bool linear_scan=false;bool projected_face_gap=false;
 };
+TM_HD Vec map_history(const double* motion,Vec x){
+ Vec y{};
+ for(int i=0;i<3;++i){
+  y[i]=motion[9+i];
+  for(int j=0;j<3;++j)y[i]+=motion[3*i+j]*x[j];
+ }
+ return y;
+}
+static_assert(offsetof(DeviceContext,mesh)==0,"Shape.half must point at MeshView");
 // Derived activity flag: invalid/overflow/frozen branches must never skip work.
 TM_HD bool no_current_pairs(const double* shape,int face){
  if(!shape)return false;

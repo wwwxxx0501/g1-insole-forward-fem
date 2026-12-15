@@ -50,8 +50,13 @@ def mesh_clamp_force(mass_kg, override=None):
 def run(args,*,return_result=False,step_driver=None):
  # Scoping the mesh-mode selection matters for callers running multiple
  # tasks in one Python process. Native construction reads this per run.
- saved={k:os.environ.get(k) for k in ('TACTILE_MESH_PURE_IPC','TACTILE_MESH_EXACT_IPC','TACTILE_PURE_RIGID_SEED','TACTILE_EXPERIMENTAL_MESH')}
- try:return _run(args,return_result,step_driver)
+ saved={k:os.environ.get(k) for k in ('TACTILE_MESH_PURE_IPC','TACTILE_MESH_EXACT_IPC','TACTILE_PURE_RIGID_SEED','TACTILE_EXPERIMENTAL_MESH','TACTILE_SERIAL_PAD_SOLVES')}
+ try:
+  # Keep both Pure solves on the calling thread. Concurrent runs hit
+  # intermittent CUDA faults with the asynchronous two-pad dispatch.
+  if (getattr(args,'object_manifest',None) or getattr(args,'mesh_file',None)) and not getattr(args,'legacy_sampled',False):
+   os.environ.setdefault('TACTILE_SERIAL_PAD_SOLVES','1')
+  return _run(args,return_result,step_driver)
  finally:
   for key,prior in saved.items():
    if prior is None:os.environ.pop(key,None)
@@ -72,6 +77,12 @@ def _run(args,return_result,step_driver=None):
  mesh_backend=bool(mesh_file)
  legacy_mesh=mesh_backend and getattr(args,'legacy_sampled',False)
  pure_mesh=mesh_backend and not legacy_mesh
+ approach=getattr(args,'approach_mm_s',None)
+ if approach is not None:
+  if (not pure_mesh or args.task!='smoke' or getattr(args,'trajectory',None) or getattr(args,'resume_pre',None)
+      or getattr(args,'hall_control',None) or step_driver is not None or getattr(args,'save_pre_window',None)):
+   raise ValueError('approach-mm-s requires a fresh standard Pure mesh lift with wrench feedback')
+  if not 0<approach<=40:raise ValueError('per-jaw approach speed must be in (0,40] mm/s')
  if legacy_mesh and manifest and args.initial_clamp_N is None:
   args.initial_clamp_N=manifest['initial_clamp_N']
  if mesh_backend and args.task not in ('hold150','hold500','smoke'):raise ValueError('mesh task requires explicit supported scoring/geometry contract')
@@ -235,7 +246,11 @@ def _run(args,return_result,step_driver=None):
  diag['payload_initial_quat_wxyz']=list(payload_quat)
  diag['object_manifest']=manifest
  if shift or yaw:diag.update(grip_x_mm=shift,payload_yaw_deg=yaw,initial_half_width_mm=1000*shape[1])
- if pure_mesh:diag['initial_clamp_N']=start_force
+ if pure_mesh:
+  diag['initial_clamp_N']=start_force
+  diag['serial_pad_solves']=os.getenv('TACTILE_SERIAL_PAD_SOLVES')=='1'
+  diag['mesh_mg_bound']=[hasattr(p,'graph_info') for p in pair.pads]
+ if approach is not None:diag['approach_mm_s']=approach
  if pure_mesh and args.task=='smoke':diag['lift_feedforward']='declared gravity load at the jaw midpoint, ramped during lift'
  diag['solver_options']=online
  if motion:
@@ -393,7 +408,14 @@ def _run(args,return_result,step_driver=None):
                  setforce+=np.clip(desired_force-setforce,0.,step_ratio)
                  gain=.000010;limit=.000050
         if not hall_control:previous_shear=shear.copy()
-        if opening:
+        # Latch off on the first measured contact. Never accelerate again
+        # during slip, unloading, or the scheduled lift.
+        if approach is not None and (max(normal)>.001 or i>=lift0):
+           diag['approach_end_ms']=i
+           approach=None
+        if approach is not None:
+           jaw-=step_ratio*approach*1.e-6
+        elif opening:
            setforce=0.
            jaw+=step_ratio*.000025
         else:jaw+=step_ratio*np.clip((normal-setforce)*gain,-limit,limit)
@@ -502,6 +524,14 @@ def _run(args,return_result,step_driver=None):
   elif isinstance(exc,PayloadSlip):
    diag['failure']=dict(kind='slip',status=None,side=None,frame=step,detail=str(exc),committed=True,policy=getattr(args,'on_failure','structured_stop'))
   diag.update(error=repr(exc),failed_frame=step,failed_wall_ms=1000*(time.perf_counter()-tick))
+  # An illegal address poisons the CUDA context. Preserve the original
+  # failure and committed CPU rows before attempting any more device I/O.
+  if any(key in str(exc).lower() for key in ('illegal memory access','illegal_address','illegaladdress')):
+   diag.update(complete=False,action_pass=False,cuda_illegal_address=True)
+   diag['failure']=dict(kind='cuda_illegal_address',status=getattr(exc,'status',None),
+       side=getattr(exc,'side',None),frame=step,detail=str(exc),committed=None)
+   save()
+   raise
   class FailureRow(ct.Structure):
    _fields_=[(name,ct.c_double) for name in 'max_N l2_N min_J gap_mm defect du alpha'.split()]+[('backtracks',ct.c_int)]
   class FailureLog(ct.Structure):
@@ -578,11 +608,13 @@ def _run(args,return_result,step_driver=None):
      event=dict(kind='slip',status=None,frame=int(drop['frame']),detail='observed payload drop relative to the jaws')
      diag['physical_failure']=event
      diag.setdefault('failure',event)
-    try:perf.finish();save()
-    finally:pair.close()
+    if not diag.get('cuda_illegal_address'):
+     try:perf.finish();save()
+     finally:pair.close()
  return diag if return_result else bool(diag['complete'] and diag['action_pass'])
 def parser():
  parser=argparse.ArgumentParser()
+ parser.add_argument('--approach-mm-s',type=float,help='Optional unloaded speed per jaw until first contact or lift (Pure mesh smoke only)')
  parser.add_argument('--motion',type=Path,help='Per-waypoint yaw_deg and final hold/release action')
  parser.add_argument('--trajectory',type=Path,help='JSON list of [ms,dx_mm,dy_mm,dz_mm] relative to jaw midpoint')
  parser.add_argument('--grip-x-mm',type=float,default=0.,help='Shift grasp centre along world X on a manifested payload')

@@ -7,6 +7,7 @@
 #include <cstring>
 #include <algorithm>
 #include <chrono>
+#include <mutex>
 #include "assembly_layout.cuh"
 extern "C" void face_psd_preconditioner(Layout,const void*,float*,float*,float*,cudaStream_t);
 extern "C" void project_normal_elastic(Layout,const void*,const int*,const int*,float*,cudaStream_t);
@@ -244,16 +245,20 @@ extern "C" __global__ void refresh_active_box_faces(Layout);
 extern "C" __global__ void refresh_active_box_faces32(Layout);
 // Rigid feature transport builds a starting guess only. Prior displacement,
 // bristles and viscoelastic history remain fixed; final physics is unchanged.
-__global__ void pure_pose_seed(Layout a,double fraction,double*out){
+__global__ void pure_pose_seed(Layout a,double fraction,double*out,bool entire=false){
  int i=blockIdx.x*blockDim.x+threadIdx.x;if(i>=a.nf)return;int node=a.free_id[i],top=a.column_top[node];
  auto*c=reinterpret_cast<const tactile::mesh::DeviceContext*>(static_cast<unsigned long long>(a.shape[1]));
  tactile::mesh::Vec local{};for(int j=0;j<3;j++)for(int k=0;k<3;k++)local[j]+=a.previous_pose[3*j+k]*(a.X[3*top+k]+a.previous[3*top+k]-a.previous_pose[9+k]);
  auto g=tactile::mesh::closest(c->mesh,local);if(!g.valid)return;
- double t=fmin(1.,fmax(0.,(g.d-a.dh_mm)/2.)),weight=(1.-t*t*(3.-2.*t))*fmin(1.,fmax(0.,a.X[3*node+2]/fmax(1.e-12,a.X[3*top+2])));
+ double t=entire?0.:fmin(1.,fmax(0.,(g.d-a.dh_mm)/2.)),weight=(1.-t*t*(3.-2.*t))*fmin(1.,fmax(0.,a.X[3*node+2]/fmax(1.e-12,a.X[3*top+2])));
  for(int j=0;j<3;j++){
   double x=a.pose[9+j];for(int k=0;k<3;k++)x+=a.pose[3*k+j]*local[k];
+  if(c->vertex_body && g.triangle>=0){
+   int owner=c->vertex_body[c->mesh.triangles[g.triangle].v[0]];
+   x=tactile::mesh::map_history(c->motion+12*owner,local)[j];
+  }
   double goal=a.previous[3*node+j]+weight*(x-a.X[3*top+j]-a.previous[3*top+j]);
-  out[3*node+j]=a.u[3*node+j]+fraction*(goal-a.u[3*node+j]);
+  out[3*node+j]=entire?goal:a.u[3*node+j]+fraction*(goal-a.u[3*node+j]);
  }
 }
 // Temporary diagonal springs regularize a numerical iterate. They are absent
@@ -335,7 +340,30 @@ static int search_until(const Layout* input,const void* tangent,LinearMemory* me
    finish_checks<false><<<1,32,0,s>>>(tiles,scratch.partials,m.stats);}
   return fetch(v,4);
  };
- auto phase=[&](int ph){auto& k=scratch.cached_lu;if(k.equilibrate && ph==CUDSS_PHASE_FACTORIZATION)lu_krylov::diagonal<<<(n+127)/128,128,0,s>>>(n,m.ip,m.col,m.values,k.old_diag,k.scale,true);tactile::PhaseSpan timer(times,s,ph==CUDSS_PHASE_FACTORIZATION?tactile::Factor:ph==CUDSS_PHASE_SOLVE?tactile::Backsolve:tactile::Analysis);return cudssExecute(m.handle,ph,m.config,m.data,m.matrix,m.xmat,m.bmat)==CUDSS_STATUS_SUCCESS;};
+ auto phase=[&](int ph){
+  auto& k=scratch.cached_lu;
+  if(k.equilibrate && ph==CUDSS_PHASE_FACTORIZATION)
+   lu_krylov::diagonal<<<(n+127)/128,128,0,s>>>(n,m.ip,m.col,m.values,k.old_diag,k.scale,true);
+  tactile::PhaseSpan timer(times,s,ph==CUDSS_PHASE_FACTORIZATION?tactile::Factor:
+        ph==CUDSS_PHASE_SOLVE?tactile::Backsolve:tactile::Analysis);
+  // Pure IPC is host driven. Complete CSR/RHS writes before handing them
+  // to cuDSS and finish each phase before reusing its factor workspace.
+  // Share the cuDSS entry gate across the two host workers. Geometry,
+  // assembly, line search and Hall work remain on independent streams.
+  static std::mutex direct_gate;
+  std::unique_lock<std::mutex> lock(direct_gate,std::defer_lock);
+  if(a.mesh_pure_ipc)lock.lock();
+  if(a.mesh_pure_ipc && lagged_sync()!=cudaSuccess)return false;
+  auto rc=cudssExecute(m.handle,ph,m.config,m.data,m.matrix,m.xmat,m.bmat);
+  if(a.mesh_pure_ipc && lagged_sync()!=cudaSuccess)return false;
+  if(rc!=CUDSS_STATUS_SUCCESS)return false;
+  if(a.mesh_pure_ipc && ph==CUDSS_PHASE_FACTORIZATION){
+   int info=-1;size_t size=0;
+   if(cudssDataGet(m.handle,m.data,CUDSS_DATA_INFO,&info,sizeof(info),&size)!=CUDSS_STATUS_SUCCESS ||
+      size!=sizeof(info) || info!=0)return false;
+  }
+  return true;
+ };
  double cached[4]{};bool reusable=false,have_factor=scratch.numeric_available;
  // Only reuse a full FP64 stationary evaluation from this iteration.
  // A cached line-search witness may describe a swept segment, so it must
@@ -368,9 +396,12 @@ static int search_until(const Layout* input,const void* tangent,LinearMemory* me
   if(it==0 && tactile::pure_rigid_seed_enabled(a.mesh_pure_ipc) && a.column_top && (v[0]>a.stop_N || !(v[3]>0.))){
    bool chosen=false;
    const bool base_feasible=v[2]>0. && v[3]>0. && std::isfinite(v[0]) && std::isfinite(v[1]);
-   for(int back=0;back<4;back++){
+   // Distance blending can shear a triangle across a sharp feature even
+   // when each transported vertex clears it. On an infeasible base only,
+   // try a coherent rigid image of the previous surface as a last seed.
+   for(int back=0;back<(base_feasible?4:5);back++){
     cudaMemcpyAsync(m.trial,m.comm,sizeof(double)*3*m.nfull,cudaMemcpyDeviceToDevice,s);
-    a.u=m.comm;pure_pose_seed<<<(a.nf+127)/128,128,0,s>>>(a,std::ldexp(1.,-back),m.trial);
+    a.u=m.comm;pure_pose_seed<<<(a.nf+127)/128,128,0,s>>>(a,std::ldexp(1.,-back),m.trial,back==4);
     // Repairing an invalid starting guess is not a Newton segment from that
     // invalid point. Certify the entire repaired face hull at its endpoint.
     // Feasible bases retain the full swept CCD certificate as before.
@@ -459,7 +490,10 @@ static int search_until(const Layout* input,const void* tangent,LinearMemory* me
    linear_witness();if(!fetch(lin,2)){error=1;break;}
    use_direct=!(lin[0]<=.005)||!std::isfinite(lin[1]);if(use_direct)++scratch.graph_fallbacks;
   }
-  if(use_direct && active_loads && scratch.lagged_spd.handle){
+  // Pure IPC tangents can have negative curvature even with positive J
+  // and gap. cuDSS SPD factorization may stall before returning INFO.
+  // Use the general solver and retain the same full-CSR defect check.
+  if(use_direct && !a.mesh_pure_ipc && active_loads && scratch.lagged_spd.handle){
    // Cholesky is only a candidate for the symmetric frozen-load system.
    // Acceptance always uses the true full (both triangles) CSR residual.
    auto& sp=scratch.lagged_spd;++scratch.spd_attempts;

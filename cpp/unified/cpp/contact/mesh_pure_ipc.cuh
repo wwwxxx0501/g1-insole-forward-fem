@@ -28,7 +28,7 @@ TM_HD Keys active(DeviceContext&c,int f,double dh){
  }
  c.pure_counts[3*f]=k.nv;c.pure_counts[3*f+1]=k.ne;c.pure_counts[3*f+2]=k.nfv;return k;
 }
-struct Term {FrozenFrictionPrim fr;double d=INFINITY,weight=0,m=1,dm=0;Vec gradz{};int kind=0,index=0;bool active=false;};
+struct Term {FrozenFrictionPrim fr;double d=INFINITY,weight=0,m=1,dm=0;Vec gradz{};int kind=0,index=0,owner=0;bool active=false;};
 // Inside a triangle the shortest offset is normal to its plane. Form it
 // directly so a long, narrow facet does not amplify barycentric roundoff
 // when two almost coincident positions are subtracted.
@@ -42,13 +42,13 @@ TM_HD Vec closest_offset(Vec p,const Vec* tri,const exact::BaryPoint& q,bool pro
 TM_HD Term term(DeviceContext&c,int f,const Vec*rest,const Keys&keys,int i,double area,double dh){
  Term o;auto skin=c.faces[f].face;Vec delta{};o.index=i;
  if(i<keys.nv){
-  o.kind=0;int v=keys.vertices[i];auto q=exact::bary_point(c.mesh.vertices[v],skin);delta=c.projected_face_gap?mul(closest_offset(c.mesh.vertices[v],skin,q,true),-1.):sub(q.point,c.mesh.vertices[v]);for(int j=0;j<3;j++)o.fr.bary[j]=q.w[j];
+  o.kind=0;int v=keys.vertices[i];if(c.vertex_body)o.owner=c.vertex_body[v];auto q=exact::bary_point(c.mesh.vertices[v],skin);delta=c.projected_face_gap?mul(closest_offset(c.mesh.vertices[v],skin,q,true),-1.):sub(q.point,c.mesh.vertices[v]);for(int j=0;j<3;j++)o.fr.bary[j]=q.w[j];
   o.weight=c.c_vf*fmin(area,c.vertex_area[v]);
  }else if((i-=keys.nv)<keys.nfv){
-  o.kind=1;int tid=int(keys.fv[i]/3),corner=int(keys.fv[i]%3);auto t=c.mesh.triangles[tid];Vec obj[3]={c.mesh.vertices[t.v[0]],c.mesh.vertices[t.v[1]],c.mesh.vertices[t.v[2]]};auto q=exact::bary_point(skin[corner],obj);delta=closest_offset(skin[corner],obj,q,c.projected_face_gap);o.fr.bary[corner]=1;
+  o.kind=1;int tid=int(keys.fv[i]/3),corner=int(keys.fv[i]%3);auto t=c.mesh.triangles[tid];if(c.vertex_body)o.owner=c.vertex_body[t.v[0]];Vec obj[3]={c.mesh.vertices[t.v[0]],c.mesh.vertices[t.v[1]],c.mesh.vertices[t.v[2]]};auto q=exact::bary_point(skin[corner],obj);delta=closest_offset(skin[corner],obj,q,c.projected_face_gap);o.fr.bary[corner]=1;
   o.weight=c.c_fv*area/3.;
  }else{
-  i-=keys.nfv;o.kind=2;int edge=i/3,s=i%3,t=(s+1)%3;auto key=keys.edges[edge];Vec p=c.mesh.vertices[int(key>>32)],q=c.mesh.vertices[int(unsigned(key))],v=sub(q,p),u=sub(skin[t],skin[s]),w=sub(skin[s],p);
+  i-=keys.nfv;o.kind=2;int edge=i/3,s=i%3,t=(s+1)%3;auto key=keys.edges[edge];if(c.vertex_body)o.owner=c.vertex_body[int(key>>32)];Vec p=c.mesh.vertices[int(key>>32)],q=c.mesh.vertices[int(unsigned(key))],v=sub(q,p),u=sub(skin[t],skin[s]),w=sub(skin[s],p);
   double aa=dot(u,u),bb=dot(u,v),cc=dot(v,v),dd=dot(u,w),ee=dot(v,w),det=aa*cc-bb*bb;
   double a=det>1.e-24*aa*cc?fmin(1.,fmax(0.,(bb*ee-cc*dd)/det)):0.,b=(bb*a+ee)/cc;
   if(b<0){b=0;a=fmin(1.,fmax(0.,-dd/aa));}else if(b>1){b=1;a=fmin(1.,fmax(0.,(bb-dd)/aa));}
@@ -76,12 +76,12 @@ TM_HD void friction(exact::FaceResult&out,const FrozenFrictionPrim&fr,const Vec*
   if(hessian)for(int b=0;b<3;b++)for(int j=0;j<3;j++)out.hessian[9*(3*a+i)+3*b+j]+=fr.bary[a]*fr.bary[b]*scale*(phi*((i==j)-n[i]*n[j])-psi*s[i]*s[j]);
  }
 }
-TM_HD exact::FaceResult evaluate(DeviceContext&c,int f,const Vec*rest,double area,double dh,double mu,double eps,const double*X,const double*previous,const double*prior,const double*anchor,const int*tri,bool lag,bool hessian,bool freeze=false,const Keys*provided=nullptr,int begin=0,int stride=1,double omega=1.){
+TM_HD exact::FaceResult evaluate(DeviceContext&c,int f,const Vec*rest,double area,double dh,double mu,double eps,const double*X,const double*previous,const double*prior,const double*anchor,const int*tri,bool lag,bool hessian,bool freeze=false,const Keys*provided=nullptr,int begin=0,int stride=1,double omega=1.,int body=-1){
  exact::FaceResult out;auto cache=c.faces[f];Keys keys=provided?*provided:active(c,f,dh);if(keys.overflow||cache.overflow){out.overflow=true;out.valid=false;return out;}
  if(!cache.valid){out.valid=false;return out;}int count=0;const int old_count=c.prim_fric_count[f];const int all[3]={0,1,2};
  if(freeze)c.prim_fric_count[f]=0;
  for(int i=begin;i<keys.nv+keys.nfv+3*keys.ne;i+=stride){
-  Term t=term(c,f,rest,keys,i,area,dh);if(!t.active)continue;
+  Term t=term(c,f,rest,keys,i,area,dh);if(!t.active || (body>=0 && t.owner!=body))continue;
   if(!(t.d>0.)||!finite(t.fr.lambda_lag)){out.valid=false;return out;}
   auto b=tactile::barrier(t.d,t.weight,dh);
   if(hessian){
@@ -94,8 +94,19 @@ TM_HD exact::FaceResult evaluate(DeviceContext&c,int f,const Vec*rest,double are
    if(t.kind==2){int s=(i-keys.nv-keys.nfv)%3,h=(s+1)%3;for(int j=0;j<3;j++){double g=b.energy*t.dm*t.gradz[j];out.force[3*s+j]+=g;out.force[3*h+j]-=g;}}
   }
   if(mu>0. && (!lag||freeze)){
-   previous_point(t.fr,X,previous,prior,anchor,tri);
-   if(freeze){if(count>=PureFrictionCap){out.overflow=true;out.valid=false;return out;}if(omega<1. && count<old_count){
+   if(c.vertex_body){
+    // The old spring is in the old pad frame. Advect it with this
+    // primitive's rigid body, including on faces shared by two targets.
+    Vec old{};
+    const double* bristle=c.body_anchor?c.body_anchor+c.body_stride*t.owner:nullptr;
+    for(int k=0;k<3;k++)for(int j=0;j<3;j++){
+     int v=3*tri[k]+j;
+     old[j]+=t.fr.bary[k]*(X[v]+previous[v]-(bristle?bristle[v]:0.));
+    }
+    Vec point=map_history(c.motion+12*t.owner,old);
+    for(int j=0;j<3;j++)t.fr.x_prev_obj[j]=point[j];
+   }else previous_point(t.fr,X,previous,prior,anchor,tri);
+   if(freeze){if(count>=PureFrictionCap){out.overflow=true;out.valid=false;return out;}if(!c.vertex_body && omega<1. && count<old_count){
     const auto old=c.prim_fric[size_t(f)*PureFrictionCap+count];double change=0.,alignment=0.;
     for(int j=0;j<3;j++){change=fmax(change,fabs(old.bary[j]-t.fr.bary[j]));alignment+=old.n_lag[j]*t.fr.n_lag[j];}
     if(change<.05 && alignment>.995)t.fr.lambda_lag=(1.-omega)*old.lambda_lag+omega*t.fr.lambda_lag;

@@ -2,6 +2,8 @@
 
 [三维界面导入 STL 与编排动作](docs/STUDIO_QUICKSTART.md) · [返回首页](README.md) · [机器人接入与接口](机器人接入与接口.md) · [能力与边界矩阵](docs/CAPABILITY_MATRIX.md)
 
+**v0.3.2 同版更新（2026-12-15）**　[多自由 STL 示例和并行验证](docs/MULTI_STL.md)覆盖 FR3 单指、双指和固定 G1 鞋垫。多物体通过命令行和插件接入，Studio 仍用于单物体编排。已安装旧版的用户请重新获取源码并运行 `bash apps/build.sh`。
+
 本仿真器的 `Kind::Mesh` 后端直接读取 MuJoCo 编译后的**原始三角面顶点与面片**（`mjModel.mesh_vert` / `mesh_face`）构建 GPU BVH 并计算严格无穿透 FEM 接触，**绝不做静默凸包替代**。
 
 ---

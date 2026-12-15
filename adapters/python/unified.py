@@ -8,6 +8,17 @@ from scipy.spatial.transform import Rotation
 from direct_setup import DeviceLU
 ROOT=Path(__file__).resolve().parents[2]
 P=ct.c_void_p
+
+def _fr3_mg_enabled(pure_mesh):
+    """The FR3 profile requests MG even when Host Pure IPC is selected."""
+    if os.getenv('TACTILE_FR3_MG')!='1':
+        return False
+    parallel=os.getenv('DUAL_PAD','1')=='1' and os.getenv('TACTILE_SERIAL_PAD_SOLVES')!='1'
+    # Long simultaneous runs with the conditional MG graphs raised CUDA
+    # illegal-address errors. Use checked general LU on this path only.
+    return not (pure_mesh and parallel) or os.getenv('TACTILE_EXPERIMENTAL_PARALLEL_MESH_MG')=='1'
+
+
 class StepRejected(RuntimeError):
  def __init__(self,status,side,detail):
   super().__init__(detail)
@@ -175,7 +186,29 @@ class BoundPad:
             shape[2]=float(box_edge_mm)
         self.box_edge_mm=float(shape[2]) if kind=='box' else None
         self.mesh_diagnostic=None
+        self.mesh_bodies=()
+        if kind=='mesh' and os.getenv('TACTILE_MESH_PURE_IPC')=='1':
+            graph_pool=False  # host Newton never captures the direct solver
         if kind=='mesh':
+            lib.mj_getPluginConfig.argtypes=[P,ct.c_int,ct.c_char_p]
+            lib.mj_getPluginConfig.restype=ct.c_char_p
+            value=lib.mj_getPluginConfig(model._address,instance,b'meshes')
+            if value:
+                self.mesh_bodies=tuple(value.decode().split())
+                if mesh_environment!='disabled' or os.getenv('TACTILE_MESH_PURE_IPC')!='1':
+                    raise ValueError('multiple meshes require Pure IPC with native mesh contacts disabled')
+                if not 2<=len(self.mesh_bodies)<=24 or object_geom_name!=self.mesh_bodies[0]:
+                    raise ValueError('list 2..24 mesh geom names with target first')
+                pose=np.r_[np.eye(3).ravel(),np.zeros(3)]
+                for name in self.mesh_bodies:
+                    item=model.geom(name)
+                    if int(item.type.item())!=7:raise ValueError(f'{name} must be a mesh geom')
+                    idx=int(item.dataid.item())
+                    start=int(model.mesh_vertadr[idx])
+                    points=model.mesh_vert[start:start+int(model.mesh_vertnum[idx])]
+                    if not 1.<=1000.*float(np.max(np.ptp(points,axis=0)))<=500.:
+                        raise ValueError(f'{name} mesh outside 1..500 mm')
+
             if object_geom is None or int(np.asarray(object_geom.type).item())!=7 or int(object_geom.dataid.item())<0:
                 raise ValueError(f"Target {object_geom_name!r} requires mjGEOM_MESH with a named <asset><mesh> and valid geom_dataid")
             asset=int(object_geom.dataid.item())
@@ -185,7 +218,7 @@ class BoundPad:
             if not 1.<=extent<=500.:
                 hint='possible metre coordinates: confirm --unit m' if extent<1 else 'possible micrometres or oversized scene: confirm --unit um or split the target'
                 raise ValueError(f"Target {object_geom_name!r} compiled extent {extent:g} mm outside 1..500 mm; {hint}. Check MJCF mesh scale.")
-            if not fr and (family!='g1' or int(object_geom.bodyid.item())!=0 or mesh_environment!='disabled'):
+            if not fr and not self.mesh_bodies and (family!='g1' or int(object_geom.bodyid.item())!=0 or mesh_environment!='disabled'):
                 raise ValueError('G1 mesh requires a world-fixed target with native contact disabled')
             if not fr or (os.getenv('TACTILE_MESH_PURE_IPC')=='1' and os.getenv('TACTILE_PURE_RIGID_SEED','1')=='1'):
                 heights=X[column_top,2]
@@ -399,7 +432,7 @@ class BoundPad:
             moving,cache,pruning=box_search
             lib.set_box_search_options.argtypes=[P,ct.c_int,ct.c_int,ct.c_int,ct.c_int]
             if lib.set_box_search_options(data._address,instance,moving,cache,pruning):raise RuntimeError('box search binding')
-        if (linear_solver=="g1_mg4" and family=="g1" and kind in ("plane","box","mesh")) or (family=="fr3" and os.getenv("TACTILE_FR3_MG")=="1"):
+        if (linear_solver=="g1_mg4" and family=="g1" and kind in ("plane","box","mesh")) or (family=="fr3" and _fr3_mg_enabled(self.mesh_pure_ipc)):
             from g1_mg.binding import bind
             self.graph_info=bind(lib,data,self,instance,kind=kind)
         elif linear_solver!="direct":
@@ -557,6 +590,17 @@ class NativePair:
                     if lib.set_chain_search_options(addr,side,int(os.getenv('CHAIN_CERT','0'))):raise RuntimeError('chain geometry setup')
                 lib.prewarm_finger_graph.argtypes=[P,P,ct.c_int]
                 if lib.prewarm_finger_graph(self.model._address,addr,side):raise RuntimeError('FR3 graph prewarm failed')
+
+    def mesh_body_wrenches(self, side):
+        """Pad-frame force (N) and moment about its PCB origin (N m) by mesh geom."""
+        names=self.pads[side].mesh_bodies
+        if not names:raise ValueError('no independent meshes bound')
+        out=np.empty((len(names),6),dtype='d')
+        fn=self.lib.mesh_body_wrenches
+        fn.argtypes=[P,ct.c_int,ct.c_int,P]
+        if fn(self.data._address,side,len(names),out.ctypes.data):
+            raise RuntimeError('no multi-mesh wrench available')
+        return dict(zip(names,out))
 
     def get_state(self):
         """Serialize committed MuJoCo/FEM state and held asynchronous sensor samples."""
