@@ -1,15 +1,26 @@
-# 磁性触觉皮肤统一物理仿真引擎（tactile_sim · v0.3.1）
+# 磁性触觉皮肤统一物理仿真引擎 · v0.3.2
 
-> **Linux 开发分支**　[FR3 三维抓取与 GPU 调优](docs/STUDIO.md) · 可选择抓取部位，编排移送、转向和放置动作。安装网格依赖并重新编译后运行 `bash tools/studio.sh`。见 [FEM 对照与动作验证](docs/GRASP_CHECKS.md)。
+[**第一次抓取与自定义运动**](docs/STUDIO_QUICKSTART.md) · [安装和 GPU 设置](docs/STUDIO.md) · [更新说明](docs/releases/v0.3.2.md) · [下载 v0.3.2](https://github.com/wwwxxx0501/g1-insole-forward-fem/releases/tag/v0.3.2)
 
-> **版本说明**：本仓库自 `v0.3.0` 起将原有 G1 双足磁性鞋垫插件与 FR3 双指磁性触觉指垫统一至同一套 **C++17 / CUDA + MuJoCo 4.0.1 原生插件**（`libtactile_sim.so` + `libtactile_mujoco.so`）。  
-> **`v0.3.1` 重点更新**（对应内部数值验收里程碑 `v1.0-rc1`）：
+本版本在 Linux 上增加了 FR3 三维抓取工作台。导入 STL，选择两指接触位置和目标力，编排平移、转向与落台松开。先在浏览器预演，再运行 CUDA FEM 仿真，查看物体是否滑移、实际指力和 Hall 信号。G1 行走仍使用命令行入口。
+
+![FR3 三维抓取与动作编排](docs/media/studio-motion.webp)
+
+**第一次使用**请按[图文教程](docs/STUDIO_QUICKSTART.md)安装。已经编译好本版本时，执行 `bash tools/studio.sh`，打开 [本机工作台](http://127.0.0.1:8765/)，点“载入方案”并选择 [15° 搬运](examples/studio/place-15.json) 或 [45° 分段运动](examples/studio/turn-45.json)。两个方案都内置了圆柱 STL。
+
+有关双垫诊断、显存预算与求解器残差复用，见 [GPU 调优验证](docs/STUDIO_CHECKS.md) 和 [FEM 对照与动作验收](docs/GRASP_CHECKS.md)。
+
+<details>
+<summary>历史版本与数值验证范围</summary>
+
+> 本仓库自 `v0.3.0` 起将原有 G1 双足磁性鞋垫插件与 FR3 双指磁性触觉指垫统一至同一套 **C++17 / CUDA + MuJoCo 4.0.1 原生插件**（`libtactile_sim.so` + `libtactile_mujoco.so`）。
+> **v0.3.1 历史验证**（内部里程碑 `v1.0-rc1`）
 > 1. **Pure IPC 精确原语接触与真实 YCB 扫描网格**：支持真实 3D 扫描网格的点-三角/边-边精确无穿透屏障（`TACTILE_MESH_PURE_IPC=1`），附带 5 件冻结盲测与多物体验证资产；
 > 2. **全栈同二进制逐字节确定性**：FR3 Pure IPC、G1 平地/斜坡与 FR3 柔性线缆（`CapsuleChain`）全栈实现同二进制双跑 `Δqpos = Δforce = ΔHall = 0`；
 > 3. **双垫并行加速（零数值差）**：Pure Mesh 双指/双足并行求解合入主线，FR3 `011_banana` 提速 **1.32×**（均值 `32.07 ms`，`31.2 step/s`）、`004_sugar_box` 提速 **1.27×**（均值 `39.35 ms`，`25.4 step/s`），24/24 对照逐字节一致；
 > 4. **磁学大变形护栏与独立复现闭环**：新增 G1 单足位移 `> 8 mm` 自动回退全域偶极积分护栏（D2）、`CTest 16/16` + `pytest 96/96` 全绿、独立清洁目录复现脚本 `tools/reproduce_delivery.sh`，并在 [docs/CAPABILITY_MATRIX_V1.md](docs/CAPABILITY_MATRIX_V1.md) 中逐工况明码披露已验证范围与边界。
->
-> 若需检出历史版本，可执行 `git clone --branch v0.3.0` 或 `git clone --branch v0.2.2 https://github.com/wwwxxx0501/g1-insole-forward-fem.git`（历史标签完整保留）。
+
+</details>
 
 ---
 
@@ -41,19 +52,24 @@
 
 ```bash
 # 1. 克隆仓库并安装 Python / CUDA 运行时依赖
-git clone https://github.com/wwwxxx0501/g1-insole-forward-fem.git
+git clone --branch v0.3.2 https://github.com/wwwxxx0501/g1-insole-forward-fem.git
 cd g1-insole-forward-fem
 python3.12 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+python -m pip install -r requirements.txt -r requirements-mesh.txt
 
 # 2. 动态探测 MuJoCo / cuDSS / CUPTI / CUDA 并编译原生插件
 # 默认针对本机 GPU 架构（native）；跨机编译可用 CUDAARCHS=86 等显式指定
 bash apps/build.sh
 
-# 3. 运行 C++ / CUDA 工程回归单测（期望 16/16 全绿）与 Python 测试套件（96 项）
+# 3. 打开三维工作台。按 Ctrl+C 停止服务后再执行其余命令
+bash tools/studio.sh
+
+# 可选回归测试。无历史冲击记录时，一项 G1 恢复测试会跳过
+python -m pip install pytest
 apps/tactile test
-pytest -q
+source tools/env.sh
+"$PY" -m pytest -q tests
 
 # 4. 跑通 3 个开箱示例（原始 STL 压入、G1 ONNX 行走、标准化 Python Env 接口）
 export TACTILE_EXPERIMENTAL_MESH=1
@@ -103,6 +119,7 @@ PYTHONPATH="$PWD/adapters/python:$PYTHONPATH" python tests/test_tactile_env.py
 
 | 适配目标 | 文档入口 | 适用场景 |
 |---|---|---|
+| **导入 STL 并编排动作** | [三维工作台图文教程](docs/STUDIO_QUICKSTART.md) | 示例方案、六个轨迹点、预演与回放 |
 | **接入其他机械臂 / 灵巧手 / 人形机器人** | [机器人接入与接口.md](机器人接入与接口.md) | MJCF `<extension><plugin>` 挂载、坐标系标定、原生碰撞隔离、`FR3TactileEnv` / `G1TactileEnv` RL 环境接口 |
 | **导入自定义 `.stl` 物体** | [自定义物体STL接入指南.md](自定义物体STL接入指南.md) | 网格水密质检、触觉原三角 `0/0` + CoACD 碰撞 `4/8` 双轨分离、`examples/fr3_my_stl.py` 与 `stl_conformance.py` |
 | **接入 G1 自定义 ONNX 策略与地形** | [G1双脚行走与地形适配.md](G1双脚行走与地形适配.md) | 替换 29-DOF 行走策略、`compact_Z4B_diagfix` 网格选型、斜坡与 `2/5/10 mm` 圆角小台阶夹具复现 |
@@ -126,13 +143,17 @@ PYTHONPATH="$PWD/adapters/python:$PYTHONPATH" python tests/test_tactile_env.py
 ├── examples/            # 20 行开箱示例 (fr3_my_stl.py, g1_my_policy.py)
 ├── profiles/            # FR3 / G1 四面体体网格与 Hall 芯片坐标
 ├── scenes/              # FR3 与 G1 MuJoCo 场景资产、策略配置
-├── tests/               # CTest 16 项原生单测、96 项 pytest 回归与 Env 契约测试
+├── studio/              # 离线 3D 工作台、FR3 可视模型与浏览器测试
+├── tests/               # 原生单测、pytest 回归与 Env 契约测试
 └── tools/               # 环境激活脚本 (env.sh)、clean-room 复现脚本 (reproduce_delivery.sh) 与几何/验证工具
 ```
 
 ---
 
-## 七、当前已知边界与后续路线（`v0.3.1`）
+## 七、当前已知边界与后续路线（v0.3.2）
+
+- **工作台**支持三轴平移和绕世界 Z 轴旋转。整臂逆运动学预演不验证避障或实际抓取稳定性。GPU 自动选择基于单卡实测，尚不支持跨卡拆分。详见 [v0.3.2 说明](docs/releases/v0.3.2.md)。
+- 下列数据来自 v0.3.1 及此前的专项实验。v0.3.2 没有重新标定材料与磁学参数。
 
 - **数值验收范围（已证实）**：
   - **FR3 抓取**：有效验证域限于投影夹持宽度 `≤ 62 mm`、非铁磁、常规质量的刚体（5 件冻结盲测标称 `3/5`、全扰动 `13/25`：`012_strawberry` `5/5`、`018_plum` `5/5`、`009_gelatin_box` `3/5`；`026_sponge` 6.2 g 超轻件与 `065-b_cups` 薄壁开口件 `0/5`）。

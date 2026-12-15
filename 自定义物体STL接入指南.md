@@ -1,6 +1,6 @@
 # 自定义物体 STL 接入指南
 
-[返回首页](README.md) · [机器人接入与接口](机器人接入与接口.md) · [能力与边界矩阵](docs/CAPABILITY_MATRIX.md)
+[三维界面导入 STL 与编排动作](docs/STUDIO_QUICKSTART.md) · [返回首页](README.md) · [机器人接入与接口](机器人接入与接口.md) · [能力与边界矩阵](docs/CAPABILITY_MATRIX.md)
 
 本仿真器的 `Kind::Mesh` 后端直接读取 MuJoCo 编译后的**原始三角面顶点与面片**（`mjModel.mesh_vert` / `mesh_face`）构建 GPU BVH 并计算严格无穿透 FEM 接触，**绝不做静默凸包替代**。
 

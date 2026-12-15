@@ -138,3 +138,19 @@ def test_place_requires_table_support_before_release():
     rows[-1]=row(1399)
     rows[-1]['payload_motion_mm']=[4,0,0]
     assert not score_motion(rows,path,spec,True)['tracked']
+
+
+@pytest.mark.parametrize("filename,duration,yaw", [
+    ("place-15.json", 2700, 15),
+    ("turn-45.json", 4500, 45),
+])
+def test_packaged_studio_plans(filename, duration, yaw):
+    import base64
+
+    spec = json.loads((ROOT / "examples/studio" / filename).read_text())
+    _, _, mass, force, scale, steps, path = studio.parse(spec)
+    assert (mass, force, scale, steps) == (.05, 4, 1, duration)
+    assert spec["motion"]["end"] == "release"
+    assert spec["motion"]["yaw_deg"][-1] == yaw
+    assert path[-1, 3] == 0 and steps - path[-1, 0] >= 500
+    assert base64.b64decode(spec["stl"], validate=True) == (ROOT / "tests/assets/stl/cylinder256.stl").read_bytes()
