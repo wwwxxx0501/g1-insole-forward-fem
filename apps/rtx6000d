@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# One physical GPU per process. Resolve nvidia-smi indices before CUDA starts.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [[ $# -lt 2 || ! $1 =~ ^[0-9]+$ ]]; then
+    echo 'Usage: apps/rtx6000d <nvidia-smi index> <command> [args...]' >&2
+    exit 2
+fi
+index=$1
+shift
+row=$(nvidia-smi -i "$index" --query-gpu=uuid,compute_cap --format=csv,noheader,nounits)
+if [[ ! $row =~ ^(GPU-[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}),[[:space:]]*12\.0$ ]]; then
+    echo "Expected one compute capability 12.0 GPU at index $index, got: $row" >&2
+    exit 2
+fi
+uuid=${BASH_REMATCH[1]}
+if [[ -v CUDA_VISIBLE_DEVICES && ,$CUDA_VISIBLE_DEVICES, != *",$uuid,"* ]]; then
+    echo "Existing CUDA_VISIBLE_DEVICES does not explicitly allow $uuid. Check allocation." >&2
+    exit 2
+fi
+export CUDA_VISIBLE_DEVICES="$uuid" CUDAARCHS=120
+export TACTILE_CUDA_ROOT="${TACTILE_CUDA_ROOT:-/usr/local/cuda}"
+if [[ ! -x "$TACTILE_CUDA_ROOT/bin/nvcc" ]] ||
+   ! "$TACTILE_CUDA_ROOT/bin/nvcc" --list-gpu-code | grep -x sm_120 >/dev/null; then
+    echo 'Set TACTILE_CUDA_ROOT to a full CUDA 12.8 or 12.9 toolkit with sm_120 support.' >&2
+    exit 2
+fi
+TACTILE_CUDA_ROOT=$(cd "$TACTILE_CUDA_ROOT" && pwd -P)
+if [[ -x .venv/bin/python ]]; then export PATH="$PWD/.venv/bin:$PATH"; fi
+source tools/env.sh
+echo "nvidia-smi GPU $index ($uuid) -> cuda:0, sm_120" >&2
+exec "$@"

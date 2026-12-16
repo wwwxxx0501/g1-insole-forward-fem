@@ -18,7 +18,12 @@ print(':'.join(map(str,paths)))
 PY
 )
 export LD_LIBRARY_PATH="$root/build:$tactile_libs:${LD_LIBRARY_PATH:-}"
-if [[ -x "$root/toolchain/bin/nvcc" ]]; then
+if [[ -n "${TACTILE_CUDA_ROOT:-}" ]]; then
+ # Prefer this complete toolkit over old wheel libraries and the legacy local nvcc.
+ export CUDA_PATH="$TACTILE_CUDA_ROOT" CUDA_HOME="$TACTILE_CUDA_ROOT"
+ export PATH="$CUDA_PATH/bin:$PATH"
+ export LD_LIBRARY_PATH="$CUDA_PATH/lib64:$CUDA_PATH/extras/CUPTI/lib64:$LD_LIBRARY_PATH"
+elif [[ -x "$root/toolchain/bin/nvcc" ]]; then
  export CUDA_PATH="$root/toolchain"
  export PATH="$root/toolchain/bin:$PATH"
 fi

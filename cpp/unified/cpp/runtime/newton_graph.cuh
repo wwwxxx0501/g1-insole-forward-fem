@@ -1,3 +1,4 @@
+#include "../../../solver/graph_leaf.cuh"
 // Captured unified coupled Newton and bounded line search. Assembly and history
 // are shared with the reference path; only control state lives on the device.
 #include <cuda.h>
@@ -484,10 +485,7 @@ struct DenseBindings {
 struct Builder {
  cudaGraph_t graph;cudaStream_t stream;cudaGraphNode_t tail{};DenseBindings* bindings{};std::vector<cudaGraph_t>* bodies{};
  void leaf(cudaGraph_t source){
-  cudaGraphNode_t node;
-  auto rc=cudaGraphAddChildGraphNode(&node,graph,tail?&tail:nullptr,tail?1:0,source);
-  if(rc!=cudaSuccess){cudaGraphDebugDotPrint(source,"/tmp/tactile_rejected_leaf.dot",0);throw std::runtime_error(std::string("nested graph leaf: ")+cudaGetErrorString(rc));}
-  tail=node;
+  tail=tactile_graph::append(graph,tail,source);
  }
  void add(const std::function<void()>& fn){
   cudaGraph_t segment{};check(cudaStreamBeginCapture(stream,cudaStreamCaptureModeThreadLocal));

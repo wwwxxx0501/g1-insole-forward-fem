@@ -131,7 +131,8 @@ def worker(args, dest, barrier):
 
 
 def query(which, fields):
-    cmd = ['nvidia-smi', '-i', '0', '--query-' + which + '=' + fields, '--format=csv,noheader,nounits']
+    from gpu_selection import gpu_uuid
+    cmd = ['nvidia-smi', '-i', gpu_uuid(), '--query-' + which + '=' + fields, '--format=csv,noheader,nounits']
     lines = subprocess.check_output(cmd, text=True, timeout=5).splitlines()
     return [[float(v) for v in line.split(',')] for line in lines if line.strip()]
 

@@ -14,6 +14,7 @@ from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 import uuid
 import numpy as np
 from autotune import atomic_json
+from gpu_selection import gpu_uuid
 from grasp_path import validate
 from grasp_actions import validate_motion
 
@@ -282,7 +283,7 @@ def main():
             raise
     else:
         server=ThreadingHTTPServer(('127.0.0.1',a.port),Handler)
-        server.gpu=sp.check_output(['nvidia-smi','--query-gpu=name,memory.total','--format=csv,noheader'],text=True).strip()
+        server.gpu=sp.check_output(['nvidia-smi','-i',gpu_uuid(),'--query-gpu=index,name,memory.total','--format=csv,noheader'],text=True).strip()
         signal.signal(signal.SIGTERM,lambda *_: sys.exit(0))
         print(f'http://127.0.0.1:{server.server_port}',flush=True)
         try:server.serve_forever()

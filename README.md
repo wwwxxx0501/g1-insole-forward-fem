@@ -2,6 +2,8 @@
 
 [**第一次抓取与自定义运动**](docs/STUDIO_QUICKSTART.md) · [安装和 GPU 设置](docs/STUDIO.md) · [更新说明](docs/releases/v0.3.2.md) · [下载 v0.3.2](https://github.com/wwwxxx0501/g1-insole-forward-fem/releases/tag/v0.3.2)
 
+**RTX 6000D 适配分支**　基于 v0.3.2 的 `84177cc`，使用原生 `sm_120`。请按[专用安装和选卡说明](docs/RTX6000D.md)构建，保留下文原有 RTX 3060 安装方式。
+
 **v0.3.2 同版更新（2026-12-15）**　[多自由 STL 示例和并行验证](docs/MULTI_STL.md)覆盖 FR3 单指、双指和固定 G1 鞋垫。多物体通过命令行和插件接入，Studio 仍用于单物体编排。已安装旧版的用户请重新获取源码并运行 `bash apps/build.sh`。
 
 本版本在 Linux 上增加了 FR3 三维抓取工作台。导入 STL，选择两指接触位置和目标力，编排平移、转向与落台松开。先在浏览器预演，再运行 CUDA FEM 仿真，查看物体是否滑移、实际指力和 Hall 信号。G1 行走仍使用命令行入口。

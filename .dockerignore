@@ -1,0 +1,10 @@
+.git
+.venv
+.deps
+cache
+build
+build-*
+runs
+deliverables
+__pycache__
+.pytest_cache

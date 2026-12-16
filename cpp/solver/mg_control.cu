@@ -1,3 +1,5 @@
+#include "graph_leaf.cuh"
+#include <cstdio>
 #include <cuda_runtime_api.h>
 extern "C" int tactile_mg_make_handle(cudaStream_t s,cudaGraphConditionalHandle *h){
  cudaStreamCaptureStatus st;cudaGraph_t g;auto rv=cudaStreamGetCaptureInfo_v3(s,&st,nullptr,&g,nullptr,nullptr,nullptr);return rv?rv:cudaGraphConditionalHandleCreate(h,g,0,0);
@@ -17,7 +19,13 @@ extern "C" int tactile_mg_end_body(cudaStream_t child){cudaGraph_t out;return cu
 extern "C" int tactile_mg_add_leaf(cudaStream_t stream,cudaGraph_t leaf){
  cudaStreamCaptureStatus status;cudaGraph_t parent=nullptr;const cudaGraphNode_t *deps=nullptr;size_t n=0;const cudaGraphEdgeData *edges=nullptr;
  auto rc=cudaStreamGetCaptureInfo_v3(stream,&status,nullptr,&parent,&deps,&edges,&n);if(rc)return rc;
- cudaGraphNode_t node;if((rc=cudaGraphAddChildGraphNode(&node,parent,deps,n,leaf)))return rc;
+ if(n>1)return cudaErrorInvalidValue;
+ cudaGraphNode_t node;
+ try{node=tactile_graph::append(parent,n?deps[0]:nullptr,leaf);}
+ catch(const std::exception& error){
+  std::fprintf(stderr,"MG graph: %s\n",error.what());
+  return cudaErrorInvalidValue;
+ }
  return cudaStreamUpdateCaptureDependencies(stream,&node,1,cudaStreamSetCaptureDependencies);
 }
 extern "C" __global__ void tactile_mg_predicate(cudaGraphConditionalHandle h, const int* live) {

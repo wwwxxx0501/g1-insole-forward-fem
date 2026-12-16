@@ -4,10 +4,23 @@ import ctypes as ct
 import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "apps"))
+from gpu_selection import gpu_uuid
+
+
+def source_revision():
+    # A release archive may be unpacked inside an unrelated checkout.
+    if (ROOT / '.git').exists():
+        return subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+    revision = (ROOT / 'SOURCE_COMMIT').read_text().strip()
+    if not re.fullmatch('[0-9a-f]{40}', revision):
+        raise ValueError('Missing release commit in SOURCE_COMMIT')
+    return revision
 
 
 def sha(path):
@@ -48,14 +61,13 @@ def freeze(record, launch, assets):
              for p in (sorted(item.rglob('*')) if item.is_dir() else [item]) if not p.is_dir()}
     binaries = {name: sha(ROOT/name) for name in (
         'build/libtactile_mujoco.so', 'build/libtactile_sim.so')}
-    return dict(git_head=subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT,
-                                                  text=True).strip(),
+    return dict(git_head=source_revision(),
                 recorded_git=data.get('git_commit') or bound.get('provenance', {}).get('git_commit'),
                 binaries=binaries, python=sys.version, executable=sys.executable,
-                gpu=subprocess.check_output(['nvidia-smi', '--query-gpu=name,uuid,driver_version',
+                gpu=subprocess.check_output(['nvidia-smi', '-i', gpu_uuid(), '--query-gpu=name,uuid,driver_version',
                                              '--format=csv,noheader'], text=True).splitlines(),
                 cuda_driver=cuda_version('libcuda.so.1', 'cuDriverGetVersion'),
-                cuda_runtime=cuda_version(ROOT/'toolchain/lib/libcudart.so.12', 'cudaRuntimeGetVersion'),
+                cuda_runtime=cuda_version(ROOT/'build/libtactile_sim.so', 'cudaRuntimeGetVersion'),
                 default_runtime_text=(ROOT/'configs/default_runtime.json').read_text(),
                 argv=argv, bound=bound, assets=files, record=str(record), launch=str(launch))
 

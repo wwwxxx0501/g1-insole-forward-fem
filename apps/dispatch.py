@@ -1,6 +1,8 @@
 """Single public launcher. JSON owns all numerical backend switches."""
 import json,os,sys,subprocess,fcntl,time,hashlib
 from pathlib import Path
+from gpu_selection import pinned_uuid
+LOCK = "/tmp/tactile_waveD_" + (pinned_uuid() or "3060") + ".lock"
 ROOT=Path(__file__).resolve().parents[1]
 CFG=json.loads((ROOT/'configs/default_runtime.json').read_text())
 FINAL=ROOT/'deliverables/final_release'
@@ -18,7 +20,7 @@ def run(args,family,out,seconds=1800,extra=None):
  if extra:env.update(extra)
  name=Path(args[0]).stem+'_'+str(time.time_ns())
  log=out/(name+'.log')
- with open('/tmp/tactile_waveD_3060.lock','a') as lock,log.open('w') as f:
+ with open(LOCK,'a') as lock,log.open('w') as f:
   fcntl.flock(lock,fcntl.LOCK_EX)
   sources=[ROOT/str(args[0]),ROOT/'apps/task_scoring.py',ROOT/'apps/recording.py',ROOT/'apps/runtime_guard.py',
            ROOT/'apps/verification/surface_witness.py',ROOT/'apps/verification/slip_audit.py',ROOT/'apps/verification/fr3_cpu.py',ROOT/'apps/verification/independent.py',
@@ -60,7 +62,7 @@ def main():
  if len(sys.argv)<2:raise SystemExit('Usage: apps/tactile {test|bench|fr3|g1|waveE|waveF}')
  cmd,*args=sys.argv[1:]
  if cmd=='test':
-  with open('/tmp/tactile_waveD_3060.lock','a') as lock:
+  with open(LOCK,'a') as lock:
    fcntl.flock(lock,fcntl.LOCK_EX)
    return subprocess.call(['ctest','--test-dir','build','--output-on-failure',*args],cwd=ROOT)
  if cmd=='bench':

@@ -1,3 +1,4 @@
+#include "../solver/graph_leaf.cuh"
 #include <cuda_runtime.h>
 #include <algorithm>
 #include <array>
@@ -43,7 +44,8 @@ struct Chain {
  cudaGraph_t graph;cudaStream_t stream;std::map<cudaGraphNode_t,cudaGraph_t>& bodies;cudaGraphNode_t last=nullptr;
  void add(std::function<void()> fn){
   CK(cudaStreamBeginCapture(stream,cudaStreamCaptureModeThreadLocal));fn();cudaGraph_t g;CK(cudaStreamEndCapture(stream,&g));
-  cudaGraphNode_t node;CK(cudaGraphAddChildGraphNode(&node,graph,last?&last:nullptr,last?1:0,g));CK(cudaGraphDestroy(g));last=node;
+  try{last=tactile_graph::append(graph,last,g);}catch(...){cudaGraphDestroy(g);throw;}
+  CK(cudaGraphDestroy(g));
  }
  void conditional(int* enabled,bool loop,std::function<void(Chain&)> build){
   cudaGraphConditionalHandle h;CK(cudaGraphConditionalHandleCreate(&h,graph,0,0));add([&]{flag<<<1,1,0,stream>>>(h,enabled);});
