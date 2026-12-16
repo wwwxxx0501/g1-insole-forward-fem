@@ -148,7 +148,7 @@ def worker(job):
         delta=observed[np.argsort(observed[:,1])]-targets[np.argsort(targets[:,1])]
         contact['error_mm']=np.linalg.norm(delta,axis=1).tolist()
     success=p.returncode==0 and report.get('action_pass') and report.get('complete')
-    status(job,'passed' if success else 'failed',contact=contact,score=report.get('task_score'),
+    status(job,'passed' if success else 'failed',fr3_mount=report.get('fr3_mount'),contact=contact,score=report.get('task_score'),
            done=len(rows),error=report.get('error'),report=path.name,
            elapsed_ms=report.get('performance',{}).get('loop_ms'))
 
@@ -229,8 +229,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send((WEB/p[1:]).read_bytes(),'text/plain; charset=utf-8')
         if p=='/fr3.glb':
             return self.send((WEB/'fr3.glb').read_bytes(),'model/gltf-binary')
-        if p=='/adapter.stl':
-            return self.send((ROOT/'scenes/fr3/assets/adapter.stl').read_bytes(),'application/octet-stream')
+        if p in ('/v12a_adapter.stl','/v12a_hardware.stl','/v12a_bond.stl','/v12a_pads.stl','/v12a_silicone.stl'):
+            return self.send((ROOT/'scenes/fr3/assets'/p[1:]).read_bytes(),'application/octet-stream')
         if p=='/example.stl':return self.send((ROOT/'tests/assets/stl/cylinder256.stl').read_bytes(),'application/octet-stream')
         if p=='/device':
             return self.send(dict(gpu=self.server.gpu,current=queue.current.name if queue.current else None))

@@ -11,6 +11,7 @@ def _timeout(signum,frame):raise TimeoutError("single step exceeded 180 s")
 signal.signal(signal.SIGALRM,_timeout)
 root=Path(__file__).resolve().parents[1];A=root/'scenes/fr3'
 sys.path.insert(0,str(root/'adapters/python'))
+import fr3_mount
 from unified import NativePair,mesh_path,cp
 import mujoco as mj
 pa=argparse.ArgumentParser();pa.add_argument('links',type=int,choices=(16,24));pa.add_argument('--checkpoint',type=int,default=100);pa.add_argument('--resume',type=Path);pa.add_argument('--steps',type=int,default=385);pa.add_argument('--tag',default='run');pa.add_argument('--scenario',choices=['lift','slide','harness','wind'],default='lift');pa.add_argument('--force',type=float,default=2.5);pa.add_argument('--dt-ms',type=float,default=1.);pa.add_argument('--duration-s',type=float);pa.add_argument('--cable-material',choices=['legacy','real_copper_pvc'],default='legacy')
@@ -53,7 +54,7 @@ if args.cable_material=='real_copper_pvc':
         parameter_basis='user-authorized ranges; catalogue scale reference in C/MATERIAL_BASIS.md; exact specimen needs weigh/bend/unload measurements',
         inertia_model='archived cylinder-link shape tensor scaled by mass; not artificial armature',external_end_tension_N=0.)
 
-tree=ET.parse(A/'fr3_v11_dynamic.xml').getroot()
+tree=ET.parse(A/fr3_mount.DYNAMIC_SCENE).getroot()
 tree.find('compiler').set('meshdir',str(xml.parent/'assets'))
 tree.find('option').set('timestep',str(args.dt_ms*.001))
 world=tree.find('worldbody');world.append(cable.find("worldbody/body[@name='link_0']"))
@@ -68,7 +69,7 @@ lib.pilot_trace.argtypes=[P,ct.c_int,P];lib.chain_wrenches.argtypes=[P,ct.c_int,
 doc=ET.tostring(tree,encoding='unicode')
 m=mj.MjModel.from_xml_string(doc);d=mj.MjData(m);jaw=[m.joint(f'fr3_finger_joint{k}').qposadr[0] for k in (1,2)]
 sites=[m.site(s+'_face').id for s in ('left','right')]
-cmd=np.full(2,.00842);d.qpos[:7]=home;d.qpos[jaw]=cmd;d.ctrl[:7]=home;d.ctrl[7:9]=cmd;mj.mj_kinematics(m,d)
+cmd=np.full(2,fr3_mount.CABLE_START_M);d.qpos[:7]=home;d.qpos[jaw]=cmd;d.ctrl[:7]=home;d.ctrl[7:9]=cmd;mj.mj_kinematics(m,d)
 mid=d.site_xpos[sites].mean(0);pitch=.300/n;orientation=d.site_xmat[sites[0]].reshape(3,3).copy();axis=orientation[:,0]
 world.find("body[@name='link_0']").set('pos',' '.join(map(str,mid-((10*np.cos(np.radians(78.))+8.5) if args.scenario=='wind' and n==24 else 12.25 if args.scenario=='harness' and n==24 else 1.25)*pitch*axis)))
 from scipy.spatial.transform import Rotation
@@ -229,12 +230,13 @@ max_time=int(os.getenv('BATCH_S','1650'));start=time.monotonic();N=0.;loads=np.z
 WIND_LOAD_N=3.4;WIND_ASYM_N=1.3;wind_progress=0.;radius_scale=1.;wind_gate=1.;wind_angle=0.;wind_jam=None;jam_target=None;release_start_cmd=None;wind_finish_ms=None
 if args.resume:
     with np.load(args.resume) as ck:
+        fr3_mount.check_snapshot(ck)
         first=int(ck['frame']);N=float(ck['normal']);cmd=np.broadcast_to(ck['cmd'],(2,)).copy();previous_mocap=float(ck['travel']);loads=np.full(2,N)
         if 'field_0' not in ck:raise ValueError('resident snapshot is missing FEM history')
         samples=[(ck[f'info_{i}'],ck[f'field_{i}'],ck[f'velocity_{i}'] if f'velocity_{i}' in ck else None) for i in range(2)]
         pair.set_state((ck['state'],samples))
     result['inputs'][str(args.resume)]=sha(args.resume)
-result.update(**subdivision_info,subdiv=subdivision,first=first,dual=int(os.getenv('DUAL_PAD','0')),profile=profile,flags={key:os.getenv(key) for key in ('CHAIN_CERT','TACTILE_SAMPLE32','TACTILE_LAZY_FAN','TACTILE_LAG_SPD','TACTILE_SKIP_AIR_POINTS','TACTILE_FR3_LOCAL_SEED','TACTILE_PARALLEL_CHAIN_CCD')},options=options)
+result.update(fr3_mount=fr3_mount.MODEL,**subdivision_info,subdiv=subdivision,first=first,dual=int(os.getenv('DUAL_PAD','0')),profile=profile,flags={key:os.getenv(key) for key in ('CHAIN_CERT','TACTILE_SAMPLE32','TACTILE_LAZY_FAN','TACTILE_LAG_SPD','TACTILE_SKIP_AIR_POINTS','TACTILE_FR3_LOCAL_SEED','TACTILE_PARALLEL_CHAIN_CCD')},options=options)
 try:
     for k in range(first,args.steps):
         if time.monotonic()-start>max_time:raise TimeoutError('batch limit')
@@ -242,7 +244,7 @@ try:
         phase='close' if k_ms<28 else 'hold' if k_ms<200 else args.scenario
         if phase=='close':cmd-=.000010*step_ratio
         else:cmd+=step_ratio*np.clip(.000012*(loads-args.force),-.000008,.000008)
-        cmd=np.clip(cmd,.0062,.0098);d.ctrl[7:9]=cmd
+        cmd=np.clip(cmd,*fr3_mount.CABLE_LIMITS_M);d.ctrl[7:9]=cmd
         travel=float(np.clip((k_ms-700)/1200,0,1)*.04) if args.scenario=='slide' else 0.
         lphase=np.clip((k_ms-250)/650,0,1);lift=float(lphase**3*(10-15*lphase+6*lphase*lphase)*.035)
         target=mid+np.array([0.,0.,lift])+travel*axis
@@ -278,7 +280,7 @@ try:
             elif wind_finish_ms is not None and k_ms>=wind_finish_ms+750.:
                 if release_start_cmd is None:release_start_cmd=cmd.copy()
                 release=smooth((k_ms-wind_finish_ms-750.)/600.)
-                cmd=(1.-release)*release_start_cmd+release*np.full(2,.030)
+                cmd=(1.-release)*release_start_cmd+release*np.full(2,fr3_mount.JAW_ZERO_M+.0244)
                 d.ctrl[7:9]=cmd
         midpoint=d.site_xpos[sites].mean(0);jac=np.zeros((3,m.nv));rotj=np.zeros_like(jac)
         mj.mj_jacSite(m,d,jac,rotj,sites[0])
@@ -394,7 +396,7 @@ try:
             for i,(info,field,velocity) in enumerate(samples):
                 extra[f'info_{i}']=info;extra[f'field_{i}']=field
                 if velocity is not None:extra[f'velocity_{i}']=velocity
-            np.savez_compressed(dst.with_suffix('.npz'),state=state,frame=k+1,cmd=cmd,normal=N,travel=travel,**extra)
+            np.savez_compressed(dst.with_suffix('.npz'),fr3_mount=fr3_mount.MODEL,state=state,frame=k+1,cmd=cmd,normal=N,travel=travel,**extra)
         previous_mocap=travel
         if k%100==0:video.save(False);save()
     result['complete']=True

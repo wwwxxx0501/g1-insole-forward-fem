@@ -11,6 +11,7 @@ def _timeout(signum,frame):raise TimeoutError("single step exceeded 180 s")
 signal.signal(signal.SIGALRM,_timeout)
 E=Path(__file__).resolve().parent;ROOT=E.parent;A=ROOT/'scenes/fr3'
 sys.path.insert(0,str(ROOT/'adapters/python'))
+import fr3_mount
 from unified import NativePair,mesh_path,cp,StepRejected,checked_step
 import mujoco as mj
 
@@ -148,7 +149,7 @@ def _run(args,return_result,step_driver=None):
   if not 0<args.initial_clamp_N<=70:raise ValueError('initial clamp must be in (0,70] N')
   start_force=args.initial_clamp_N
  home=np.array([0,-np.pi/4,0,-3*np.pi/4,0,np.pi/2,np.pi/4])
- root=ET.parse(A/'fr3_v11_dynamic.xml').getroot();root.find('option').set('timestep',str(args.dt_ms*.001));root.find('compiler').set('meshdir',str(A/'assets'))
+ root=ET.parse(A/fr3_mount.DYNAMIC_SCENE).getroot();root.find('option').set('timestep',str(args.dt_ms*.001));root.find('compiler').set('meshdir',str(A/'assets'))
  default=ET.SubElement(root.find('worldbody'),'body',name='free_payload')
  ET.SubElement(default,'freejoint',name='payload_joint')
  fmt=lambda a:' '.join(format(float(x),'.12g') for x in a)
@@ -179,7 +180,7 @@ def _run(args,return_result,step_driver=None):
     ET.SubElement(second,'geom',name='second_object',type='box',size=fmt(shape),mass=str(mass),contype='4',conaffinity='8',friction='.6 .001 .001')
  def make():
     m=mj.MjModel.from_xml_string(ET.tostring(root,encoding='unicode'));d=mj.MjData(m);sites=[m.site(s+'_face').id for s in ('left','right')]
-    d.qpos[:7]=home;d.qpos[7:9]=.0056+(shape[1] if kind=='box' else shape[0])+.00015
+    d.qpos[:7]=home;d.qpos[7:9]=fr3_mount.JAW_ZERO_M+(shape[1] if kind=='box' else shape[0])+.00015
     d.ctrl[:9]=d.qpos[:9];mj.mj_kinematics(m,d)
     return m,d,sites
  m,d,sites=make();mid=d.site_xpos[sites].mean(0)
@@ -199,7 +200,8 @@ def _run(args,return_result,step_driver=None):
     aa=m.joint('second_joint').qposadr[0];d.qpos[aa:aa+3]=mid+[.045,0,0];d.qpos[aa+3:aa+7]=[1,0,0,0];mj.mj_kinematics(m,d)
  fingers=[m.body('fr3_'+s+'finger').id for s in ('left','right')]
  fm=[float(m.body_subtreemass[i])*1000 for i in fingers]
- if not all(43<=w<=45 for w in fm):raise ValueError(('finger mass',fm))
+ expected_g=29.1+1000*json.loads((A/'inertial_check.json').read_text())['mass_per_sensor_kg']
+ if not np.allclose(fm,expected_g,atol=.001):raise ValueError(('finger mass',fm))
  def pose(i):
     r=d.site_xmat[i].reshape(3,3);b=d.geom_xmat[obj].reshape(3,3)
     return np.r_[(b.T@r).ravel(),1000*r.T@(d.geom_xpos[obj]-d.site_xpos[i]+.0074*r[:,2])]
@@ -266,12 +268,14 @@ def _run(args,return_result,step_driver=None):
   diag['pure_ipc'].update(rigid_seed=rigid_seed,pure_continuation=rigid_seed)
   diag['provenance'].update(rigid_seed=rigid_seed,pure_continuation=rigid_seed)
   print('Mesh startup',json.dumps(diag['pure_ipc']),flush=True)
+ diag['fr3_mount']=fr3_mount.MODEL
  diag['adaptive_profile']=args.adaptive_profile
  diag['preload_N']=args.preload_N
  diag['visualization_capture_only']=bool(video.surface_pair is not None)
  first_step=0;resumed_pending=False
  if getattr(args,'resume_pre',None):
     ck=np.load(args.resume_pre)
+    fr3_mount.check_snapshot(ck)
     required=('state','info','field','controller_step','controller_jaw','controller_prev','controller_mid','controller_quat0','controller_setforce','controller_previous_shear')
     if any(k not in ck for k in required):raise ValueError('resume requires a complete controller pre-step snapshot')
     samples=[]
@@ -432,7 +436,7 @@ def _run(args,return_result,step_driver=None):
           tick=time.perf_counter();ev0.record();ev0.synchronize()
        if getattr(args,'save_pre_window',None) and args.save_pre_window[0]<=step<args.save_pre_window[1]:
           snap,samples=pair.get_state()
-          np.savez_compressed(dest/(tag+f'_pre{step}.npz'),state=snap,info=np.stack([v[0] for v in samples]),field=np.stack([v[1] for v in samples]),velocity_valid=[v[2] is not None for v in samples],velocity=[v[2] if v[2] is not None else np.zeros(p.q.size) for v,p in zip(samples,pair.pads)],controller_step=step,controller_jaw=jaw,controller_prev=prev,controller_mid=mid,controller_quat0=quat0,controller_setforce=setforce,controller_previous_shear=previous_shear)
+          np.savez_compressed(dest/(tag+f'_pre{step}.npz'),state=snap,info=np.stack([v[0] for v in samples]),field=np.stack([v[1] for v in samples]),velocity_valid=[v[2] is not None for v in samples],velocity=[v[2] if v[2] is not None else np.zeros(p.q.size) for v,p in zip(samples,pair.pads)],fr3_mount=fr3_mount.MODEL,controller_step=step,controller_jaw=jaw,controller_prev=prev,controller_mid=mid,controller_quat0=quat0,controller_setforce=setforce,controller_previous_shear=previous_shear)
           tick=time.perf_counter();ev0.record();ev0.synchronize()
        if mesh_backend and getattr(args,'mesh_diagnostics',False):
           diag_tick=time.perf_counter();mesh_pre=pair.get_state();tick+=time.perf_counter()-diag_tick;ev0.record();ev0.synchronize()
@@ -566,7 +570,7 @@ def _run(args,return_result,step_driver=None):
       state=state,info=[v[0] for v in samples],field=[v[1] for v in samples],
       velocity_valid=[v[2] is not None for v in samples],
       velocity=[v[2] if v[2] is not None else np.zeros(p.q.size) for v,p in zip(samples,pair.pads)],
-      controller_step=step,controller_jaw=jaw,controller_prev=prev,controller_mid=mid,
+      fr3_mount=fr3_mount.MODEL,controller_step=step,controller_jaw=jaw,controller_prev=prev,controller_mid=mid,
       controller_quat0=quat0,controller_setforce=setforce,controller_previous_shear=previous_shear)
 
 

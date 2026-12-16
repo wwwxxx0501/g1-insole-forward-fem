@@ -6,6 +6,7 @@ import numpy as np
 ROOT=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(ROOT/'adapters/python'),str(ROOT/'apps/verification')]
 import mujoco as mj
+import fr3_mount
 from unified import NativePair,mesh_path,cp
 def run(args):
  if args.production_flags:
@@ -21,7 +22,7 @@ def run(args):
  for file in [ROOT/'build/libtactile_sim.so',ROOT/'build/libtactile_mujoco.so']:
   provenance['binary_sha256'][file.name]=hashlib.sha256(file.read_bytes()).hexdigest()
  for file in [ROOT/'configs/default_runtime.json',ROOT/'configs/calibrated_shared_material.json',
-              ROOT/'configs/fr3_v11_sensor_cal.json',mesh_path('fr3','online')]+([Path(args.stl)] if args.stl else []):
+              ROOT/'configs/fr3_v11_sensor_cal.json',ROOT/'scenes/fr3'/fr3_mount.DYNAMIC_SCENE,mesh_path('fr3','online')]+([Path(args.stl)] if args.stl else []):
   provenance['inputs_sha256'][str(file)]=hashlib.sha256(file.read_bytes()).hexdigest()
  provenance['pure_ipc']=dict(enabled=os.getenv('TACTILE_MESH_PURE_IPC')=='1',c_fv=float(os.getenv('TACTILE_PURE_C_FV','.5')),c_vf=float(os.getenv('TACTILE_PURE_C_VF','.5')),c_ee=float(os.getenv('TACTILE_PURE_C_EE','.35')))
  result={'provenance':provenance,'stage':'P2 prescribed full-3D FEM','backend':args.backend,'complete':False,'rows':[],
@@ -30,7 +31,7 @@ def run(args):
  if args.target_half_mm is not None:target_half=np.array(args.target_half_mm)*.001
  if args.fixture!='box' and args.case!='flat':raise ValueError('curved fixture requires flat case')
  result['fixture']=args.fixture
- root=ET.parse(ROOT/'scenes/fr3/fr3_v11_dynamic.xml').getroot()
+ root=ET.parse(ROOT/'scenes/fr3'/fr3_mount.DYNAMIC_SCENE).getroot()
  root.find('compiler').set('meshdir',str(ROOT/'scenes/fr3/assets'))
  root.find('option').set('timestep','.001')
  if args.backend=='mesh':
@@ -93,7 +94,7 @@ def run(args):
  lib.pilot_trace.argtypes=[ptr,ct.c_int,ptr]
  model=mj.MjModel.from_xml_string(ET.tostring(root,encoding='unicode'));data=mj.MjData(model)
  home=np.array([0,-np.pi/4,0,-3*np.pi/4,0,np.pi/2,np.pi/4])
- gap=.0056+target_half[1]+.00015
+ gap=fr3_mount.JAW_ZERO_M+target_half[1]+.00015
  data.qpos[:7]=home;data.qpos[7:9]=gap;data.ctrl[:9]=data.qpos[:9]
  mj.mj_kinematics(model,data);sites=[model.site(side+'_face').id for side in ('left','right')]
  data.mocap_pos[0]=data.site_xpos[sites].mean(0)-np.asarray(getattr(args,"grasp_offset_mm",[0.,0.,0.]))*.001

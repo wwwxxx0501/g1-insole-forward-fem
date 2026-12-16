@@ -10,7 +10,10 @@
     <mesh name="6_link6" content_type="model/stl" file="6_link6.stl" />
     <mesh name="7_link7" content_type="model/stl" file="7_link7.stl" />
     <mesh name="8_hand" content_type="model/stl" file="8_hand.stl" />
-    <mesh name="adapter_v11" file="adapter.stl" scale=".001 .001 .001" />
+    <mesh name="v12a_adapter" file="v12a_adapter.stl" scale=".001 .001 .001" />
+    <mesh name="v12a_hardware" file="v12a_hardware.stl" scale=".001 .001 .001" />
+    <mesh name="v12a_bond" file="v12a_bond.stl" scale=".001 .001 .001" />
+    <mesh name="v12a_pads" file="v12a_pads.stl" scale=".001 .001 .001" />
   </asset>
   <worldbody>
     <body name="base">
@@ -69,30 +72,32 @@
                             <geom size="0.011 0.0044 0.0019" pos="0 0.0068 0.0022" type="box" />
                             <geom size="0.00875 0.0035 0.01175" pos="0 0.0159 0.02835" quat="0.965926 0.258819 0 0" type="box" />
                             <body name="left_datum" pos="0 .0094 0.0450023623" quat="0 0 .7071067811865475 -.7071067811865475">
-                              <geom type="mesh" mesh="adapter_v11" name="left_adapter" pos="0 0 .006" quat="0 1 0 0" rgba=".4 .42 .45 1" contype="0" conaffinity="0" mass="0" />
-                              <geom type="box" name="left_pcb" pos="0 .0065 .0068" size=".017 .0155 .0008" rgba=".03 .4 .1 1" contype="0" conaffinity="0" mass="0" />
-                              <geom type="box" name="left_silicone" pos="0 .003 .0111" size=".01 .01 .0035" rgba=".6 .75 .85 .35" contype="0" conaffinity="0" mass="0" />
-                              <geom type="box" name="left_film" pos="0 .003 .0148" size=".01 .01 .0002" rgba=".6 .1 .14 1" contype="0" conaffinity="0" mass="0" />
-                              <site name="left_face" pos="0 .003 .015" size=".0002" />
-                              <site name="left_hall_0" pos="-0.006 -0.003 .0081" size=".00025" rgba="0 0 0 0" />
-                              <site name="left_hall_1" pos="0 -0.003 .0081" size=".00025" rgba="0 0 0 0" />
-                              <site name="left_hall_2" pos="0.006 -0.003 .0081" size=".00025" rgba="0 0 0 0" />
-                              <site name="left_hall_3" pos="-0.006 0.003 .0081" size=".00025" rgba="0 0 0 0" />
-                              <site name="left_hall_4" pos="0 0.003 .0081" size=".00025" rgba="0 0 0 0" />
-                              <site name="left_hall_5" pos="0.006 0.003 .0081" size=".00025" rgba="0 0 0 0" />
-                              <site name="left_hall_6" pos="-0.006 0.009 .0081" size=".00025" rgba="0 0 0 0" />
-                              <site name="left_hall_7" pos="0 0.009 .0081" size=".00025" rgba="0 0 0 0" />
-                              <site name="left_hall_8" pos="0.006 0.009 .0081" size=".00025" rgba="0 0 0 0" />
-                              <inertial mass="0.014114755870998986" pos="-2.4200214258536e-10 0.0047415756914279 0.0058722902449169" fullinertia="1.213096616396e-06 1.4308208686846e-06 2.1028009368743e-06 1.6277524990295e-14 -1.6301194511384e-14 -5.499304848531e-09" />
-                              <geom name="left_hall_package_0" type="box" pos="-0.006 -0.003 .0081" size=".0015 .0015 .0005" rgba=".055 .065 .08 1" contype="0" conaffinity="0" mass="0" />
-                              <geom name="left_hall_package_1" type="box" pos="0 -0.003 .0081" size=".0015 .0015 .0005" rgba=".055 .065 .08 1" contype="0" conaffinity="0" mass="0" />
-                              <geom name="left_hall_package_2" type="box" pos="0.006 -0.003 .0081" size=".0015 .0015 .0005" rgba=".055 .065 .08 1" contype="0" conaffinity="0" mass="0" />
-                              <geom name="left_hall_package_3" type="box" pos="-0.006 0.003 .0081" size=".0015 .0015 .0005" rgba=".055 .065 .08 1" contype="0" conaffinity="0" mass="0" />
-                              <geom name="left_hall_package_4" type="box" pos="0 0.003 .0081" size=".0015 .0015 .0005" rgba=".055 .065 .08 1" contype="0" conaffinity="0" mass="0" />
-                              <geom name="left_hall_package_5" type="box" pos="0.006 0.003 .0081" size=".0015 .0015 .0005" rgba=".055 .065 .08 1" contype="0" conaffinity="0" mass="0" />
-                              <geom name="left_hall_package_6" type="box" pos="-0.006 0.009 .0081" size=".0015 .0015 .0005" rgba=".055 .065 .08 1" contype="0" conaffinity="0" mass="0" />
-                              <geom name="left_hall_package_7" type="box" pos="0 0.009 .0081" size=".0015 .0015 .0005" rgba=".055 .065 .08 1" contype="0" conaffinity="0" mass="0" />
-                              <geom name="left_hall_package_8" type="box" pos="0.006 0.009 .0081" size=".0015 .0015 .0005" rgba=".055 .065 .08 1" contype="0" conaffinity="0" mass="0" />
+                              <geom name="left_adapter" type="mesh" mesh="v12a_adapter" rgba=".4 .42 .45 1" contype="0" conaffinity="0" mass="0" />
+                              <geom name="left_hardware" type="mesh" mesh="v12a_hardware" rgba=".8 .74 .58 1" contype="0" conaffinity="0" mass="0" />
+                              <geom name="left_bond" type="mesh" mesh="v12a_bond" rgba=".82 .82 .8 1" contype="0" conaffinity="0" mass="0" />
+                              <geom name="left_pads" type="mesh" mesh="v12a_pads" rgba=".93 .69 .24 1" contype="0" conaffinity="0" mass="0" />
+                              <geom name="left_silicone" type="box" pos="0 .002 .0112" size=".01 .01 .0035" rgba=".6 .75 .85 .35" contype="0" conaffinity="0" mass="0" />
+                              <geom name="left_pcb" type="box" pos="0 .0035 .0069" size=".011 .0125 .0008" rgba=".03 .4 .1 1" contype="0" conaffinity="0" mass="0" />
+                              <geom name="left_film" type="box" pos="0 .002 .0149" size=".01 .01 .0002" rgba=".6 .1 .14 1" contype="0" conaffinity="0" mass="0" />
+                              <site name="left_face" pos="0 .002 .0151" size=".0002" rgba="0 0 0 0" />
+                              <site name="left_hall_0" pos="-0.006 -0.004 0.0082" size=".00025" rgba="0 0 0 0" />
+                              <geom name="left_hall_package_0" type="box" pos="-0.006 -0.004 0.0082" size=".0015 .0015 .0005" rgba=".055 .065 .08 1" contype="0" conaffinity="0" mass="0" />
+                              <site name="left_hall_1" pos="0 -0.004 0.0082" size=".00025" rgba="0 0 0 0" />
+                              <geom name="left_hall_package_1" type="box" pos="0 -0.004 0.0082" size=".0015 .0015 .0005" rgba=".055 .065 .08 1" contype="0" conaffinity="0" mass="0" />
+                              <site name="left_hall_2" pos="0.006 -0.004 0.0082" size=".00025" rgba="0 0 0 0" />
+                              <geom name="left_hall_package_2" type="box" pos="0.006 -0.004 0.0082" size=".0015 .0015 .0005" rgba=".055 .065 .08 1" contype="0" conaffinity="0" mass="0" />
+                              <site name="left_hall_3" pos="-0.006 0.002 0.0082" size=".00025" rgba="0 0 0 0" />
+                              <geom name="left_hall_package_3" type="box" pos="-0.006 0.002 0.0082" size=".0015 .0015 .0005" rgba=".055 .065 .08 1" contype="0" conaffinity="0" mass="0" />
+                              <site name="left_hall_4" pos="0 0.002 0.0082" size=".00025" rgba="0 0 0 0" />
+                              <geom name="left_hall_package_4" type="box" pos="0 0.002 0.0082" size=".0015 .0015 .0005" rgba=".055 .065 .08 1" contype="0" conaffinity="0" mass="0" />
+                              <site name="left_hall_5" pos="0.006 0.002 0.0082" size=".00025" rgba="0 0 0 0" />
+                              <geom name="left_hall_package_5" type="box" pos="0.006 0.002 0.0082" size=".0015 .0015 .0005" rgba=".055 .065 .08 1" contype="0" conaffinity="0" mass="0" />
+                              <site name="left_hall_6" pos="-0.006 0.008 0.0082" size=".00025" rgba="0 0 0 0" />
+                              <geom name="left_hall_package_6" type="box" pos="-0.006 0.008 0.0082" size=".0015 .0015 .0005" rgba=".055 .065 .08 1" contype="0" conaffinity="0" mass="0" />
+                              <site name="left_hall_7" pos="0 0.008 0.0082" size=".00025" rgba="0 0 0 0" />
+                              <geom name="left_hall_package_7" type="box" pos="0 0.008 0.0082" size=".0015 .0015 .0005" rgba=".055 .065 .08 1" contype="0" conaffinity="0" mass="0" />
+                              <site name="left_hall_8" pos="0.006 0.008 0.0082" size=".00025" rgba="0 0 0 0" />
+                              <geom name="left_hall_package_8" type="box" pos="0.006 0.008 0.0082" size=".0015 .0015 .0005" rgba=".055 .065 .08 1" contype="0" conaffinity="0" mass="0" />
                             </body>
                           </body>
                           <body name="fr3_rightfinger" pos="0 0 0.0584" quat="0 0 0 1">
@@ -102,30 +107,32 @@
                             <geom size="0.011 0.0044 0.0019" pos="0 0.0068 0.0022" type="box" />
                             <geom size="0.00875 0.0035 0.01175" pos="0 0.0159 0.02835" quat="0 0 -0.258819 0.965926" type="box" />
                             <body name="right_datum" pos="0 .0094 0.0450023623" quat="0 0 .7071067811865475 -.7071067811865475">
-                              <geom type="mesh" mesh="adapter_v11" name="right_adapter" pos="0 0 .006" quat="0 1 0 0" rgba=".4 .42 .45 1" contype="0" conaffinity="0" mass="0" />
-                              <geom type="box" name="right_pcb" pos="0 .0065 .0068" size=".017 .0155 .0008" rgba=".03 .4 .1 1" contype="0" conaffinity="0" mass="0" />
-                              <geom type="box" name="right_silicone" pos="0 .003 .0111" size=".01 .01 .0035" rgba=".6 .75 .85 .35" contype="0" conaffinity="0" mass="0" />
-                              <geom type="box" name="right_film" pos="0 .003 .0148" size=".01 .01 .0002" rgba=".6 .1 .14 1" contype="0" conaffinity="0" mass="0" />
-                              <site name="right_face" pos="0 .003 .015" size=".0002" />
-                              <site name="right_hall_0" pos="-0.006 -0.003 .0081" size=".00025" rgba="0 0 0 0" />
-                              <site name="right_hall_1" pos="0 -0.003 .0081" size=".00025" rgba="0 0 0 0" />
-                              <site name="right_hall_2" pos="0.006 -0.003 .0081" size=".00025" rgba="0 0 0 0" />
-                              <site name="right_hall_3" pos="-0.006 0.003 .0081" size=".00025" rgba="0 0 0 0" />
-                              <site name="right_hall_4" pos="0 0.003 .0081" size=".00025" rgba="0 0 0 0" />
-                              <site name="right_hall_5" pos="0.006 0.003 .0081" size=".00025" rgba="0 0 0 0" />
-                              <site name="right_hall_6" pos="-0.006 0.009 .0081" size=".00025" rgba="0 0 0 0" />
-                              <site name="right_hall_7" pos="0 0.009 .0081" size=".00025" rgba="0 0 0 0" />
-                              <site name="right_hall_8" pos="0.006 0.009 .0081" size=".00025" rgba="0 0 0 0" />
-                              <inertial mass="0.014114755870998986" pos="-2.4200214258536e-10 0.0047415756914279 0.0058722902449169" fullinertia="1.213096616396e-06 1.4308208686846e-06 2.1028009368743e-06 1.6277524990295e-14 -1.6301194511384e-14 -5.499304848531e-09" />
-                              <geom name="right_hall_package_0" type="box" pos="-0.006 -0.003 .0081" size=".0015 .0015 .0005" rgba=".055 .065 .08 1" contype="0" conaffinity="0" mass="0" />
-                              <geom name="right_hall_package_1" type="box" pos="0 -0.003 .0081" size=".0015 .0015 .0005" rgba=".055 .065 .08 1" contype="0" conaffinity="0" mass="0" />
-                              <geom name="right_hall_package_2" type="box" pos="0.006 -0.003 .0081" size=".0015 .0015 .0005" rgba=".055 .065 .08 1" contype="0" conaffinity="0" mass="0" />
-                              <geom name="right_hall_package_3" type="box" pos="-0.006 0.003 .0081" size=".0015 .0015 .0005" rgba=".055 .065 .08 1" contype="0" conaffinity="0" mass="0" />
-                              <geom name="right_hall_package_4" type="box" pos="0 0.003 .0081" size=".0015 .0015 .0005" rgba=".055 .065 .08 1" contype="0" conaffinity="0" mass="0" />
-                              <geom name="right_hall_package_5" type="box" pos="0.006 0.003 .0081" size=".0015 .0015 .0005" rgba=".055 .065 .08 1" contype="0" conaffinity="0" mass="0" />
-                              <geom name="right_hall_package_6" type="box" pos="-0.006 0.009 .0081" size=".0015 .0015 .0005" rgba=".055 .065 .08 1" contype="0" conaffinity="0" mass="0" />
-                              <geom name="right_hall_package_7" type="box" pos="0 0.009 .0081" size=".0015 .0015 .0005" rgba=".055 .065 .08 1" contype="0" conaffinity="0" mass="0" />
-                              <geom name="right_hall_package_8" type="box" pos="0.006 0.009 .0081" size=".0015 .0015 .0005" rgba=".055 .065 .08 1" contype="0" conaffinity="0" mass="0" />
+                              <geom name="right_adapter" type="mesh" mesh="v12a_adapter" rgba=".4 .42 .45 1" contype="0" conaffinity="0" mass="0" />
+                              <geom name="right_hardware" type="mesh" mesh="v12a_hardware" rgba=".8 .74 .58 1" contype="0" conaffinity="0" mass="0" />
+                              <geom name="right_bond" type="mesh" mesh="v12a_bond" rgba=".82 .82 .8 1" contype="0" conaffinity="0" mass="0" />
+                              <geom name="right_pads" type="mesh" mesh="v12a_pads" rgba=".93 .69 .24 1" contype="0" conaffinity="0" mass="0" />
+                              <geom name="right_silicone" type="box" pos="0 .002 .0112" size=".01 .01 .0035" rgba=".6 .75 .85 .35" contype="0" conaffinity="0" mass="0" />
+                              <geom name="right_pcb" type="box" pos="0 .0035 .0069" size=".011 .0125 .0008" rgba=".03 .4 .1 1" contype="0" conaffinity="0" mass="0" />
+                              <geom name="right_film" type="box" pos="0 .002 .0149" size=".01 .01 .0002" rgba=".6 .1 .14 1" contype="0" conaffinity="0" mass="0" />
+                              <site name="right_face" pos="0 .002 .0151" size=".0002" rgba="0 0 0 0" />
+                              <site name="right_hall_0" pos="-0.006 -0.004 0.0082" size=".00025" rgba="0 0 0 0" />
+                              <geom name="right_hall_package_0" type="box" pos="-0.006 -0.004 0.0082" size=".0015 .0015 .0005" rgba=".055 .065 .08 1" contype="0" conaffinity="0" mass="0" />
+                              <site name="right_hall_1" pos="0 -0.004 0.0082" size=".00025" rgba="0 0 0 0" />
+                              <geom name="right_hall_package_1" type="box" pos="0 -0.004 0.0082" size=".0015 .0015 .0005" rgba=".055 .065 .08 1" contype="0" conaffinity="0" mass="0" />
+                              <site name="right_hall_2" pos="0.006 -0.004 0.0082" size=".00025" rgba="0 0 0 0" />
+                              <geom name="right_hall_package_2" type="box" pos="0.006 -0.004 0.0082" size=".0015 .0015 .0005" rgba=".055 .065 .08 1" contype="0" conaffinity="0" mass="0" />
+                              <site name="right_hall_3" pos="-0.006 0.002 0.0082" size=".00025" rgba="0 0 0 0" />
+                              <geom name="right_hall_package_3" type="box" pos="-0.006 0.002 0.0082" size=".0015 .0015 .0005" rgba=".055 .065 .08 1" contype="0" conaffinity="0" mass="0" />
+                              <site name="right_hall_4" pos="0 0.002 0.0082" size=".00025" rgba="0 0 0 0" />
+                              <geom name="right_hall_package_4" type="box" pos="0 0.002 0.0082" size=".0015 .0015 .0005" rgba=".055 .065 .08 1" contype="0" conaffinity="0" mass="0" />
+                              <site name="right_hall_5" pos="0.006 0.002 0.0082" size=".00025" rgba="0 0 0 0" />
+                              <geom name="right_hall_package_5" type="box" pos="0.006 0.002 0.0082" size=".0015 .0015 .0005" rgba=".055 .065 .08 1" contype="0" conaffinity="0" mass="0" />
+                              <site name="right_hall_6" pos="-0.006 0.008 0.0082" size=".00025" rgba="0 0 0 0" />
+                              <geom name="right_hall_package_6" type="box" pos="-0.006 0.008 0.0082" size=".0015 .0015 .0005" rgba=".055 .065 .08 1" contype="0" conaffinity="0" mass="0" />
+                              <site name="right_hall_7" pos="0 0.008 0.0082" size=".00025" rgba="0 0 0 0" />
+                              <geom name="right_hall_package_7" type="box" pos="0 0.008 0.0082" size=".0015 .0015 .0005" rgba=".055 .065 .08 1" contype="0" conaffinity="0" mass="0" />
+                              <site name="right_hall_8" pos="0.006 0.008 0.0082" size=".00025" rgba="0 0 0 0" />
+                              <geom name="right_hall_package_8" type="box" pos="0.006 0.008 0.0082" size=".0015 .0015 .0005" rgba=".055 .065 .08 1" contype="0" conaffinity="0" mass="0" />
                             </body>
                           </body>
                         </body>
@@ -143,16 +150,4 @@
   <equality>
     <joint name="finger_mimic" joint1="fr3_finger_joint2" joint2="fr3_finger_joint1" polycoef="0 1 0 0 0" />
   </equality>
-  <actuator>
-    <position name="arm1" joint="fr3_joint1" kp="200" kv="18" forcerange="-87 87" />
-    <position name="arm2" joint="fr3_joint2" kp="200" kv="18" forcerange="-87 87" />
-    <position name="arm3" joint="fr3_joint3" kp="200" kv="18" forcerange="-87 87" />
-    <position name="arm4" joint="fr3_joint4" kp="200" kv="18" forcerange="-87 87" />
-    <position name="arm5" joint="fr3_joint5" kp="200" kv="18" forcerange="-12 12" />
-    <position name="arm6" joint="fr3_joint6" kp="200" kv="18" forcerange="-12 12" />
-    <position name="arm7" joint="fr3_joint7" kp="200" kv="18" forcerange="-12 12" />
-    <position name="jaw1" joint="fr3_finger_joint1" kp="20000" kv="40" ctrlrange="0 .04" forcerange="-100 100" />
-    <position name="jaw2" joint="fr3_finger_joint2" kp="20000" kv="40" ctrlrange="0 .04" forcerange="-100 100" />
-  </actuator>
-  <option timestep=".001" integrator="implicitfast" />
 </mujoco>

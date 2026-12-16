@@ -8,6 +8,7 @@ import xml.etree.ElementTree as ET
 
 import mujoco as mj
 import numpy as np
+import fr3_mount
 from unified import NativePair, checked_step, mesh_path, cp
 from runtime_guard import StepWatchdog
 
@@ -32,7 +33,7 @@ def run(args):
             ET.SubElement(root.find('worldbody'),'site',name=side+'_face',pos=f'{.4*j} 0 0')
     else:
         ref=ROOT/'scenes/fr3'
-        root=ET.parse(ref/'fr3_v11_dynamic.xml').getroot()
+        root=ET.parse(ref/fr3_mount.DYNAMIC_SCENE).getroot()
         root.find('compiler').set('meshdir',str(ref/'assets'))
     root.find('option').set('timestep',str(dt))
     world=root.find('worldbody')
@@ -67,7 +68,7 @@ def run(args):
     def drive(depth):
         if not sole:
             d.qpos[:7]=[0,-np.pi/4,0,-3*np.pi/4,0,np.pi/2,np.pi/4]
-            d.qpos[7:9]=.0056+(radius-depth)*.001
+            d.qpos[7:9]=fr3_mount.JAW_ZERO_M+(radius-depth)*.001
             if not grip:d.qpos[8]=.028
             d.ctrl[:9]=d.qpos[:9]
             d.qvel[:9]=0

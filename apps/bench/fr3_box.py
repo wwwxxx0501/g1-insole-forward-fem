@@ -5,11 +5,15 @@ from xml.etree import ElementTree as ET
 import numpy as np
 root=Path(__file__).resolve().parents[2];A=root/'scenes/fr3'
 sys.path.insert(0,str(root/'adapters/python'))
+import fr3_mount
 from unified import NativePair,mesh_path,cp
 import mujoco as mj
 ap=argparse.ArgumentParser();ap.add_argument('scene',choices=('hold','eccentric'));ap.add_argument('--steps',type=int,default=40);a=ap.parse_args()
 build=Path(os.environ['TACTILE_LIBRARY_DIR']);core=build/'libtactile_sim.so';plugin=build/'libtactile_mujoco.so'
-xml=A/'control_150g.xml';mesh=mesh_path('fr3','online');dual=int(os.environ['DUAL_PAD']);profile=int(os.environ.get('TACTILE_PROFILE_STAGES',0))
+# The archived hold state contains v11 positions, actuator state and preload.
+xml=A/('control_150g_v11.xml' if a.scene=='hold' else 'control_150g.xml')
+eccentric_start=fr3_mount.JAW_ZERO_M+.0025+.0001
+mesh=mesh_path('fr3','online');dual=int(os.environ['DUAL_PAD']);profile=int(os.environ.get('TACTILE_PROFILE_STAGES',0))
 out=Path(os.environ['TACTILE_OUTPUT'])/(os.getenv('TIMING_TAG','box')+f'_{a.scene}_dual{dual}_profile{profile}.json')
 inputs=[core,plugin,mesh,xml,Path(__file__),root/'adapters/python/unified.py']
 scene=ET.parse(xml).getroot();scene.find('compiler').set('meshdir',str(xml.parent/'assets'))
@@ -27,7 +31,7 @@ if a.scene=='hold':
  ck=A/'hold_checkpoint.npz';inputs.append(ck)
  with np.load(ck) as z:state=z['mj_state'];d.qpos[:]=z['qpos']
 else:
- d.qpos[jaw]=.00820;d.ctrl[:]=.00820;mj.mj_kinematics(m,d);d.qpos[adr:adr+3]=d.site_xpos[sites].mean(0)+np.array([.004,0,0])
+ d.qpos[jaw]=eccentric_start;d.ctrl[:]=eccentric_start;mj.mj_kinematics(m,d);d.qpos[adr:adr+3]=d.site_xpos[sites].mean(0)+np.array([.004,0,0])
 mj.mj_kinematics(m,d)
 def pose(i):
  R=d.site_xmat[i].reshape(3,3);B=d.geom_xmat[obj].reshape(3,3);o=d.site_xpos[i]-.0074*R[:,2];return np.r_[(B.T@R).ravel(),1000*R.T@(d.geom_xpos[obj]-o)]
@@ -50,7 +54,7 @@ samples=[];rows=[];record=dict(scene=a.scene,steps=a.steps,dual=dual,profile=pro
 start,end=cp.cuda.Event(),cp.cuda.Event()
 try:
  for k in range(a.steps):
-  if a.scene=='eccentric':d.ctrl[:]=.00820-min(k+1,30)*.000020
+  if a.scene=='eccentric':d.ctrl[:]=eccentric_start-min(k+1,30)*.000020
   audit=os.getenv('SURFACE_WITNESS') and k+1 in (1,11,21,40)
   if audit:
    from surface_witness import previous,score

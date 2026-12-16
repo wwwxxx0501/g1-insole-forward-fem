@@ -4,6 +4,7 @@ import ctypes as ct,copy,json,os,time
 from xml.etree import ElementTree as E
 import numpy as np
 import mujoco as mj
+import fr3_mount
 from unified import NativePair,mesh_path,cp,StepRejected,checked_step
 ROOT=Path(__file__).resolve().parents[2]
 CONTRACT="tactile_env/1"
@@ -33,7 +34,7 @@ def _plugins(root,nodes,family,site_names,target):
   for k,v in dict(face=site,target=target,nodes=str(nodes),profile=family).items():E.SubElement(inst,'config',key=k,value=v)
   E.SubElement(sensors,'plugin',name=side+'_env_tactile',instance=side)
 def _fr3(mesh_file,scale,subdiv):
- root=E.parse(ROOT/'scenes/fr3/fr3_v11_dynamic.xml').getroot();root.find('compiler').set('meshdir',str(ROOT/'scenes/fr3/assets'));root.find('option').set('timestep','.001')
+ root=E.parse(ROOT/'scenes/fr3'/fr3_mount.DYNAMIC_SCENE).getroot();root.find('compiler').set('meshdir',str(ROOT/'scenes/fr3/assets'));root.find('option').set('timestep','.001')
  body=E.SubElement(root.find('worldbody'),'body',name='env_target',mocap='true')
  target='object_native'
  if mesh_file:
@@ -49,7 +50,7 @@ def _fr3(mesh_file,scale,subdiv):
   asset=m.geom_dataid[g];v=np.asarray(m.mesh_vert[m.mesh_vertadr[asset]:m.mesh_vertadr[asset]+m.mesh_vertnum[asset]])
   world=v@d.geom_xmat[g].reshape(3,3).T+d.geom_xpos[g];half=.5*np.ptp(world,axis=0);center=(world.max(0)+world.min(0))/2
  else:half=np.array([.006,.0025,.010]);center=d.geom_xpos[g].copy()
- jaw=.0056+half[1]+.00015
+ jaw=fr3_mount.JAW_ZERO_M+half[1]+.00015
  if not 0<jaw<=.04:raise ValueError('STL width at default fixture exceeds gripper capacity; supply a suitable grasp scene/pose')
  d.qpos[7:9]=jaw;d.ctrl[:9]=d.qpos[:9];mj.mj_kinematics(m,d)
  sites=[m.site(n).id for n in names];mid=d.site_xpos[sites].mean(0)

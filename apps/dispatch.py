@@ -27,6 +27,8 @@ def run(args,family,out,seconds=1800,extra=None):
            ROOT/'adapters/python/unified.py',ROOT/'configs/default_runtime.json',ROOT/'configs/calibrated_shared_material.json',
            ROOT/'configs/fr3_v11_sensor_cal.json',ROOT/'configs/g1_insole_sensor_cal.json',
            ROOT/'profiles/fr3/h1.4_z4f1.npz',ROOT/'profiles/g1/compact_Z4B.npz']
+  if family=='fr3':
+   sources.extend([ROOT/'scenes/fr3/fr3_v12a_dynamic.xml',ROOT/'adapters/python/fr3_mount.py',ROOT/'scenes/fr3/inertial_check.json'])
   if '--mesh-override' in args:sources.append(ROOT/str(args[args.index('--mesh-override')+1]))
   provenance={'command':list(map(str,args)),'started_ns':time.time_ns(),'sources':{},'binaries':{}}
   snapshot=out/'source_snapshots';snapshot.mkdir(exist_ok=True)

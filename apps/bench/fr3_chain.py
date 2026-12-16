@@ -6,6 +6,7 @@ from xml.etree import ElementTree as ET
 import numpy as np
 root=Path(__file__).resolve().parents[2];A=root/'scenes/fr3'
 sys.path.insert(0,str(root/'adapters/python'))
+import fr3_mount
 from unified import NativePair,mesh_path,cp
 import mujoco as mj
 pa=argparse.ArgumentParser();pa.add_argument('links',type=int,choices=(16,24));pa.add_argument('--checkpoint',type=int,default=0);pa.add_argument('--resume',type=Path);pa.add_argument('--steps',type=int,default=385);pa.add_argument('--tag',default='run');pa.add_argument('--force',type=float,default=.45);args=pa.parse_args()
@@ -26,7 +27,7 @@ lib.pilot_trace.argtypes=[P,ct.c_int,P];lib.chain_wrenches.argtypes=[P,ct.c_int,
 doc=ET.tostring(tree,encoding='unicode')
 m=mj.MjModel.from_xml_string(doc);d=mj.MjData(m);jaw=[m.joint(f'fr3_finger_joint{k}').qposadr[0] for k in (1,2)]
 sites=[m.site(s+'_face').id for s in ('left','right')]
-cmd=.00842;d.qpos[jaw]=cmd;d.ctrl[:]=cmd;mj.mj_kinematics(m,d)
+cmd=fr3_mount.CABLE_START_M;d.qpos[jaw]=cmd;d.ctrl[:]=cmd;mj.mj_kinematics(m,d)
 mid=d.site_xpos[sites].mean(0);pitch=.300/n
 world.find("body[@name='link_0']").set('pos',' '.join(map(str,mid-np.array([1.25*pitch,0,0]))))
 doc=ET.tostring(tree,encoding='unicode');scene=dst.with_suffix('.xml');scene.write_text(doc)
@@ -55,6 +56,7 @@ first=0
 max_time=int(os.getenv('BATCH_S','1650'));start=time.monotonic();N=0.;previous_mocap=0.
 if args.resume:
     with np.load(args.resume) as ck:
+        fr3_mount.check_snapshot(ck)
         first=int(ck['frame']);N=float(ck['normal']);cmd=float(ck['cmd']);previous_mocap=float(ck['travel'])
         if 'field_0' not in ck:raise ValueError('resident snapshot is missing FEM history')
         samples=[(ck[f'info_{i}'],ck[f'field_{i}'],ck[f'velocity_{i}'] if f'velocity_{i}' in ck else None) for i in range(2)]
@@ -68,7 +70,7 @@ try:
         if phase=='close':cmd-=.000027
         elif phase in ('hold','slide'):cmd+=np.clip(.000028*(N-args.force),-.000016,.000016)
         else:cmd+=.000055
-        cmd=float(np.clip(cmd,.0062,.0098));d.ctrl[:]=cmd
+        cmd=float(np.clip(cmd,*fr3_mount.CABLE_LIMITS_M));d.ctrl[:]=cmd
         travel=np.clip(k-69,0,280)*.00020
         d.mocap_pos[0,0]=travel
         d.xfrc_applied[bodies[-1],:3]=[min((k+1)/25.,1.)*.60,0.,.032]
@@ -126,7 +128,7 @@ try:
             for i,(info,field,velocity) in enumerate(samples):
                 extra[f'info_{i}']=info;extra[f'field_{i}']=field
                 if velocity is not None:extra[f'velocity_{i}']=velocity
-            np.savez_compressed(dst.with_suffix('.npz'),state=state,frame=k+1,cmd=cmd,normal=N,travel=travel,**extra)
+            np.savez_compressed(dst.with_suffix('.npz'),fr3_mount=fr3_mount.MODEL,state=state,frame=k+1,cmd=cmd,normal=N,travel=travel,**extra)
         previous_mocap=travel
         save()
     result['complete']=True

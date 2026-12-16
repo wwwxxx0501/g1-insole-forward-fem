@@ -9,6 +9,7 @@ revision=ROOT/'build'
 sys.path.insert(0,str(revision))
 import unified
 unified.ROOT=ROOT
+import fr3_mount
 from unified import NativePair,mesh_path,cp
 import mujoco as mj
 def sha(f):return hashlib.sha256(f.read_bytes()).hexdigest()
@@ -48,7 +49,7 @@ def poses():
   A=d.site_xmat[i].reshape(3,3);B=d.geom_xmat[obj].reshape(3,3);origin=d.site_xpos[i]-.0074*A[:,2]
   arr.append(np.r_[(B.T@A).ravel(),1000*A.T@(d.geom_xpos[obj]-origin)])
  return arr
-final=.0073;rigid(final);q=poses()[0];half=abs(q[:9].reshape(3,3)[:,2])@(1000*m.geom_size[obj]);depth=7.4+half+.005-q[-1]
+final=fr3_mount.JAW_ZERO_M+.0017;rigid(final);q=poses()[0];half=abs(q[:9].reshape(3,3)[:,2])@(1000*m.geom_size[obj]);depth=7.4+half+.005-q[-1]
 rigid(final+.0001);slope=(poses()[0][-1]-q[-1])/.0001
 start=final+max(depth,0.)/slope;rigid(start)
 hashes={str(f):sha(f) for f in [Path(__file__),plugin,core,mesh,xml,ROOT/'adapters/python/unified.py',ROOT/'profiles/fr3/equivalent_modulus.json']}

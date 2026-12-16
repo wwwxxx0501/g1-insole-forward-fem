@@ -60,6 +60,9 @@ def identity(device_info,family):
     h=hashlib.sha256()
     h.update(json.dumps({k:v for k,v in device_info.items() if k not in
                          ('free_mib','copy_GBs','fp64_GFLOPs')},sort_keys=True).encode())
+    if family=='fr3':
+        for file in ('scenes/fr3/fr3_v12a_dynamic.xml','adapters/python/fr3_mount.py'):
+            h.update((ROOT/file).read_bytes())
     for file in ('build/libtactile_mujoco.so','build/libtactile_sim.so','configs/default_runtime.json',
                  'apps/performance.py','adapters/python/unified.py','apps/grasp_path.py',
                  'configs/calibrated_shared_material.json','configs/'+('fr3_v11_sensor_cal.json' if family=='fr3' else 'g1_insole_sensor_cal.json'),'apps/autotune.py',

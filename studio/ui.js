@@ -80,9 +80,18 @@ function rounded(parent,size,pos,color,r=.35,options={}){
   const m=solid(new T.RoundedBoxGeometry(...size,2,r),color,parent,options)
   m.position.set(...pos);return m
 }
+// Millimetres from the FR3 bore to the v12A pad centre and film exterior.
+const padY=2,faceZ=15.1,jawZero=faceZ-9.4,axial=45.00236235-padY
+const handToFace=58.4+axial
 async function mountHand(){
   const dae=new T.ColladaLoader(),stl=new T.STLLoader()
-  const [body,digit,plate]=await Promise.all([dae.loadAsync('/hand.dae'),dae.loadAsync('/finger.dae'),stl.loadAsync('/adapter.stl')])
+  const [body,digit,plate,hardware,bond,pads,silicone]=await Promise.all([
+    dae.loadAsync('/hand.dae'),dae.loadAsync('/finger.dae'),
+    ...['adapter','hardware','bond','pads','silicone'].map(key=>stl.loadAsync('/v12a_'+key+'.stl'))
+  ])
+  // Bore frame (X across, Y toward wrist, Z inward) to the negative-Y jaw.
+  const frame=new T.Matrix4().set(-1,0,0,0, 0,0,1,-faceZ, 0,1,0,-padY, 0,0,0,1)
+  for(const geo of [plate,hardware,bond,pads,silicone])geo.applyMatrix4(frame)
   function parts(asset){
     const geometries=[]
     // Read the geometry in its native Z-up frame, before the loader's Y-up scene transform.
@@ -102,30 +111,28 @@ async function mountHand(){
     const color=shell?0xe3e7ee:flange?0x8796a8:span.x>20?0x3b485b:0x232c39
     const m=solid(T.toCreasedNormals(geo,.38),color,palm,{metalness:shell?.19:.53,roughness:shell?.34:.4})
     m.rotation.x=Math.PI
-    m.position.z=100.40236235
+    m.position.z=handToFace
   }
-  // Use only the metal finger. The original rubber tip is replaced by V11.
+  // Use only the metal finger. The original rubber tip is replaced by v12A.
   const knuckle=T.toCreasedNormals(finger,.6),adapter=T.toCreasedNormals(plate,.55)
   for(const sign of [-1,1]){
     const jaw=new T.Group()
     if(sign>0)jaw.rotation.z=Math.PI
     gripper.add(jaw);jaws.push(jaw)
     const bone=solid(knuckle,0x465269,jaw,{metalness:.63,roughness:.32})
-    bone.rotation.x=Math.PI;bone.position.set(0,-5.6,42.00236235)
-    const mount=solid(adapter,0x8090a4,jaw,{metalness:.7,roughness:.32})
-    mount.rotation.set(Math.PI/2,0,Math.PI,'XYZ')
-    mount.position.set(0,-9,-3)
-    const board=new T.Group(),gel=new T.Group(),film=new T.Group()
-    jaw.add(board,gel,film)
+    bone.rotation.x=Math.PI;bone.position.set(0,-jawZero,axial)
+    const mount=new T.Group(),board=new T.Group(),gel=new T.Group(),film=new T.Group()
+    jaw.add(mount,board,gel,film)
     layers.push({jaw,bone,mount,board,gel,film})
-    rounded(board,[34,1.6,31],[0,-8.2,3.5],0x12565a,.22)
+    solid(adapter,0x8090a4,mount,{roughness:.47})
+    solid(hardware,0xd9caa2,mount,{roughness:.48})
+    solid(bond,0xc3c6c4,mount,{polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1})
+    rounded(board,[22,1.6,25],[0,6.9-faceZ,3.5-padY],0x12565a,.12)
+    solid(pads,0xe4b65e,board,{metalness:.55,roughness:.35})
     for(const x of [-6,0,6])for(const z of [-6,0,6]){
-      rounded(board,[3,1,3],[x,-6.9,z],0x1c273b,.14)
-      for(const edge of [-1,1])for(const d of [-.9,0,.9]){
-        rounded(board,[.7,.1,.4],[x+edge*1.55,-7.36,z+d],0xdabb81,.035,{metalness:.6})
-      }
+      rounded(board,[3,1,3],[x,8.2-faceZ,z],0x1c273b,.09)
     }
-    rounded(gel,[20,7,20],[0,-3.9,0],0x62b7db,.45,{roughness:.28,transparent:true,opacity:.75,depthWrite:false})
+    solid(silicone,0x62b7db,gel,{roughness:.28,transparent:true,opacity:.75,depthWrite:false})
     rounded(film,[20,.4,20],[0,-.2,0],0x243e6a,.15,{roughness:.49})
   }
 }
@@ -348,7 +355,7 @@ function kinematics(angles){
     link.position.copy(pos);link.quaternion.copy(q)
     axes.push(axisZ.clone().applyQuaternion(q))
   })
-  pos.add(V(0,0,207.40236235).applyQuaternion(q))
+  pos.add(V(0,0,107+handToFace).applyQuaternion(q))
   q.multiply(around(axisZ,-Math.PI/4)).multiply(around(axisX,Math.PI))
   return {pos,q,axes}
 }
@@ -557,7 +564,7 @@ function show(ms){
     if(f[7])$('phase').textContent='松开'
     else if(finish()==='release'&&ms>pointsList.at(-1)[0])$('phase').textContent='等待承重'
     const [w,x,y,z]=f[2];object.quaternion.set(x,y,z,w)
-    half=f[4].map(q=>Math.max(.1,q-5.6))
+    half=f[4].map(q=>Math.max(.1,q-jawZero))
     $('width').textContent='左右指力 '+f[5].map(v=>v.toFixed(2)).join(' / ')+' N'
   } else if(valid){
     $('width').textContent='夹持净宽 '+(gap*2).toFixed(2)+' mm'
@@ -571,7 +578,7 @@ function show(ms){
   }
   if(!frames.length&&valid){
     object.position.copy(pos);object.quaternion.copy(gripper.quaternion)
-    if(finish()==='release'&&ms>pointsList.at(-1)[0])half.fill(Math.min(34.4,gap+.15+.025*(ms-pointsList.at(-1)[0])))
+    if(finish()==='release'&&ms>pointsList.at(-1)[0])half.fill(Math.min(40-jawZero,gap+.15+.025*(ms-pointsList.at(-1)[0])))
   }
   // Recorded jaw_mid includes the difference between the two finger travels.
   // In arm view the hand frame comes from FK, so use the raw travels there.
@@ -776,6 +783,7 @@ async function watch(){
       $('note').textContent=r.error||('抬升 '+s.peak_height_mm.toFixed(1)+' mm · 末点误差 '+s.final_error_mm.toFixed(2)+' mm · 实际转角 '+s.final_yaw_deg.toFixed(1)+'° · '+(s.held?'双指承载':'承载不足')+
         (s.task==='release'?(s.released?' · 已落台松开':' · 放置未通过'):'')+(s.tracked?'':' · 轨迹偏差超限')+(s.settled?'':' · 末段未稳定'))
     }
+    if(r.score&&r.fr3_mount!=='v12a')$('note').textContent='历史任务，指端版本与当前 v12A 不匹配，回放仅供参考。 '+$('note').textContent
     showCenters(r.contact);render()
     if(r.phase==='tuned')$('note').textContent='已选择 '+r.chosen+' · 综合耗时 '+r.scores[r.chosen].toFixed(2)+' ms'
     lock(false)
@@ -859,7 +867,7 @@ function layerView(on){
   palm.visible=!on
   for(const {jaw,bone,mount,board,gel,film} of layers){
     bone.visible=!on
-    mount.position.y=on?-42:-9
+    mount.position.y=on?-33:0
     board.position.y=on?-21:0
     gel.position.y=on?-11:0
     film.position.y=on?-4:0

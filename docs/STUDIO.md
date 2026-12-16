@@ -21,13 +21,15 @@ bash tools/studio.sh
 
 ## 三维视图
 
-![FR3 夹爪及 V11 双指触觉装配](media/studio-main.webp)
+当前 FR3 采用 v12A 紧凑指端。单指关节行程为 q mm 时，对称双指的未变形工作面间距为 2 × (q − 5.7) mm。q 为 40 mm 时满开 68.6 mm。工作面为 20 × 20 mm，中心距安装孔向腕侧 2 mm。原有 FEM 原点仍在工作面下方 7.4 mm，每侧九个霍尔采样点相对工作面的位置不变。
+
+动态场景 [fr3_v12a_dynamic.xml](../scenes/fr3/fr3_v12a_dynamic.xml) 每侧增加约 9.27 g，见[名义惯量](../scenes/fr3/inertial_check.json)。硅胶在 MuJoCo 中保留包围盒供间隙检查，触觉接触仍由 FEM 计算。磁学沿用 v11 名义参数，尚未做 v12A 实物标定。请新建任务，旧版夹持快照仅供原版基准 `fr3_box.py hold` 使用。
 
 默认显示夹爪。左上角可切换“整臂”“夹爪”“指端”“分层”。拖动旋转、滚轮缩放、右键平移。右上角可以切换正视、俯视、轨迹、网格或专注模式。顶部显卡入口设置调优与预算。地址可带 `?view=arm`、`?view=detail` 或 `?view=explode`，回放时将 `#任务ID` 放在参数后面。
 
 - “整臂”用逆运动学预演目标位姿。求解回放优先用任务保存的 50 Hz 关节角，按物体回放时刻线性插值，末帧若有检查点则直接读取。缺少关节记录时标成预演。预演不能判定碰撞、滑移或抓取成功。
-- “指端”聚焦目标接触部位。“分层”拉开转接件、PCB、硅胶与磁膜。转接件来自场景的 `adapter.stl`，PCB、霍尔器件、指垫与磁膜按 V11 尺寸和位置简化绘制。回放展示指垫的整体运动，未逐帧重建硅胶的 FEM 形变。桌腿和层间展示距离仅用于观察。
-- 机械臂和夹爪外形来自项目归档的 Franka Robotics `franka_description`。手掌和手指保留原始 DAE，显示时用 V11 替换原橡胶端头。连杆由 `python studio/build_arm.py /path/to/franka_description-main` 转换成毫米制 GLB，并调整显示材质。构建需要 NumPy 与 trimesh。详见 [许可](../studio/FRANKA-LICENSE.txt) 和 [版权说明](../studio/FRANKA-NOTICE.txt)。
+- “指端”聚焦目标接触部位。“分层”拉开转接件、PCB、硅胶与磁膜。v12A 使用场景中的 `v12a_*.stl` 和 22 × 25 mm 的 PCB，六个焊盘在腕侧。回放展示指垫的整体运动，未逐帧重建硅胶的 FEM 形变。桌腿和层间展示距离仅用于观察。
+- 机械臂和夹爪外形来自项目归档的 Franka Robotics `franka_description`。手掌和手指保留原始 DAE，显示时用 v12A 替换原橡胶端头。连杆由 `python studio/build_arm.py /path/to/franka_description-main` 转换成毫米制 GLB，并调整显示材质。构建需要 NumPy 与 trimesh。详见 [许可](../studio/FRANKA-LICENSE.txt) 和 [版权说明](../studio/FRANKA-NOTICE.txt)。
 
 ## 从 STL 到抓取
 
