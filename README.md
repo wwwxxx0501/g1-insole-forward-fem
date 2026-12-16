@@ -1,16 +1,20 @@
-# 磁性触觉皮肤统一物理仿真引擎 · v0.3.2
+# 磁性触觉皮肤统一物理仿真引擎 · v0.3.2 + RTX 6000D
 
-[**第一次抓取与自定义运动**](docs/STUDIO_QUICKSTART.md) · [安装和 GPU 设置](docs/STUDIO.md) · [更新说明](docs/releases/v0.3.2.md) · [下载 v0.3.2](https://github.com/wwwxxx0501/g1-insole-forward-fem/releases/tag/v0.3.2)
+[**下载 main 源码 ZIP**](https://github.com/wwwxxx0501/g1-insole-forward-fem/archive/refs/heads/main.zip) · [**RTX 6000D 安装和选卡**](docs/RTX6000D.md) · [第一次抓取与自定义运动](docs/STUDIO_QUICKSTART.md) · [原 v0.3.2 发布页](https://github.com/wwwxxx0501/g1-insole-forward-fem/releases/tag/v0.3.2)
 
-**RTX 6000D 适配分支**　基于 v0.3.2 的 `84177cc`，使用原生 `sm_120`。请按[专用安装和选卡说明](docs/RTX6000D.md)构建，保留下文原有 RTX 3060 安装方式。
+**RTX 6000D 用户请下载 main 分支。** 原 v0.3.2 发布包没有本次 CUDA 条件图修复。第一次使用或从旧版升级，请按[专用安装步骤](docs/RTX6000D.md#安装和升级)创建独立环境并重新编译。
 
-**v0.3.2 同版更新（2026-12-15）**　[多自由 STL 示例和并行验证](docs/MULTI_STL.md)覆盖 FR3 单指、双指和固定 G1 鞋垫。多物体通过命令行和插件接入，Studio 仍用于单物体编排。已安装旧版的用户请重新获取源码并运行 `bash apps/build.sh`。
+已装好的用户可在仓库根目录运行 `apps/rtx6000d 3 bash tools/studio.sh --port 8765`，将 3 换成获分配的物理卡号。打开[工作台](http://127.0.0.1:8765/)，点 **载入示例 → 抬起保持 → 运行仿真**。远程连接和两卡同时使用见[启动指南](docs/RTX6000D.md#启动工作台)。
+
+**[RTX 6000D 实测](docs/RTX6000D.md#实测结果)**　两张卡分别通过 16/16 项原生测试。两卡各自运行同一段 24 步 FR3 任务，7 组数组逐字节相同。单卡抓取 50 g 圆柱稳持 1.051 秒，滑移约 0.020 mm。G1 完成 250 步短行走。每个任务使用一张卡。
+
+**v0.3.2 同版更新（2026-12-15）**　[多自由 STL 示例和并行验证](docs/MULTI_STL.md)覆盖 FR3 单指、双指和固定 G1 鞋垫。多物体通过命令行和插件接入，Studio 仍用于单物体编排。升级后请按所用显卡的安装步骤重新编译插件。
 
 本版本在 Linux 上增加了 FR3 三维抓取工作台。导入 STL，选择两指接触位置和目标力，编排平移、转向与落台松开。先在浏览器预演，再运行 CUDA FEM 仿真，查看物体是否滑移、实际指力和 Hall 信号。G1 行走仍使用命令行入口。
 
 ![FR3 三维抓取与动作编排](docs/media/studio-motion.webp)
 
-**第一次使用**请按[图文教程](docs/STUDIO_QUICKSTART.md)安装。已经编译好本版本时，执行 `bash tools/studio.sh`，打开 [本机工作台](http://127.0.0.1:8765/)，点“载入方案”并选择 [15° 搬运](examples/studio/place-15.json) 或 [45° 分段运动](examples/studio/turn-45.json)。两个方案都内置了圆柱 STL。
+**自定义运动**请按[图文教程](docs/STUDIO_QUICKSTART.md)操作。在工作台点“载入方案”并选择 [15° 搬运](examples/studio/place-15.json) 或 [45° 分段运动](examples/studio/turn-45.json)。两个方案都内置了圆柱 STL。
 
 有关双垫诊断、显存预算与求解器残差复用，见 [GPU 调优验证](docs/STUDIO_CHECKS.md) 和 [FEM 对照与动作验收](docs/GRASP_CHECKS.md)。
 
@@ -50,7 +54,11 @@
 
 ---
 
-## 二、快速开始：跨机一键编译与验收
+## 二、选择安装方式
+
+**RTX 6000D** 请直接使用 [sm_120 安装与验收指南](docs/RTX6000D.md#安装和升级)，跳过下方旧版命令。
+
+### 原 v0.3.2 环境（RTX 3060）
 
 **前置环境**：Linux x86-64、NVIDIA GPU + 驱动、CUDA `12.3–12.x`（`nvcc`）、CMake $\ge 3.24$、`g++`（C++17）、`zlib1g-dev`、Python `3.12`；离线视频渲染需 EGL。
 
@@ -88,7 +96,7 @@ PYTHONPATH="$PWD/adapters/python:$PYTHONPATH" python tests/test_tactile_env.py
 
 ---
 
-## 三、当前实测进度与速度表现（单卡 RTX 3060 12 GB）
+## 三、原版速度记录（单卡 RTX 3060 12 GB）
 
 所有速度按统一三列口径披露（**中位 P50 / P99 / 全窗均值**），均包含完整 FEM + IPC + Hall 求解，并保持独立 CPU FP64 双精度复核通过（发布力差 $< 10^{-9}\text{ N}$、`native_N = 0`）：
 
@@ -156,7 +164,7 @@ PYTHONPATH="$PWD/adapters/python:$PYTHONPATH" python tests/test_tactile_env.py
 
 ## 七、当前已知边界与后续路线（v0.3.2）
 
-- **工作台**支持三轴平移和绕世界 Z 轴旋转。整臂逆运动学预演不验证避障或实际抓取稳定性。GPU 自动选择基于单卡实测，尚不支持跨卡拆分。详见 [v0.3.2 说明](docs/releases/v0.3.2.md)。
+- **工作台**支持三轴平移和绕世界 Z 轴旋转。整臂逆运动学预演不验证避障或实际抓取稳定性。GPU 调优基于单卡实测，尚不支持跨卡拆分。详见 [v0.3.2 说明](docs/releases/v0.3.2.md)。
 - 下列数据来自 v0.3.1 及此前的专项实验。v0.3.2 没有重新标定材料与磁学参数。
 
 - **数值验收范围（已证实）**：
